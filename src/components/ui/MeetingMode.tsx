@@ -12,6 +12,8 @@ import {
   Mic,
   MicOff,
   Monitor,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pause,
   Play,
   Send,
@@ -241,6 +243,7 @@ const PARTIAL_RENDER_INTERVAL_MS = 120;
 const DEBUG_LOGS = import.meta.env.VITE_DEBUG_LOGS === "1";
 const RESOURCE_SCOPE_KEY_PREFIX = "cluely_meeting_resource_scope_v1_";
 const MEETING_ROLE_KEY_PREFIX = "cluely_meeting_role_v1_";
+const SHOW_CONVERSATION_KEY = "cluely_meeting_show_conversation_v1";
 
 type MeetingSttProviderChoice = "auto" | "elevenlabs" | "google" | "groq" | "puter";
 type AnswerCaptureMode = "auto" | "manual";
@@ -473,6 +476,22 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
     setFollowUpTargetIdState(id);
   };
   const [showDetails, setShowDetails] = useState(false);
+  // Hiding the conversation lets the answers panel use the full width.
+  const [showConversation, setShowConversationState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SHOW_CONVERSATION_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setShowConversation = (value: boolean) => {
+    setShowConversationState(value);
+    try {
+      localStorage.setItem(SHOW_CONVERSATION_KEY, value ? "1" : "0");
+    } catch {
+      // Preference only; ignore storage failures.
+    }
+  };
   // The candidate's default stack + citable project. Read through the ref inside answer
   // generation, which can run from listeners holding an older render's closure.
   const [stackProfile, setStackProfileState] = useState<StackProfile>(() => loadStackProfile(getCurrentUser()?.id));
@@ -2917,7 +2936,7 @@ ${
     if (transcriptScrollRef.current) {
       transcriptScrollRef.current.scrollTop = transcriptScrollRef.current.scrollHeight;
     }
-  }, [meeting?.transcripts, liveTranscript, partialTranscript]);
+  }, [meeting?.transcripts, liveTranscript, partialTranscript, showConversation]);
 
   useEffect(() => {
     meetingStateRef.current = {
@@ -4176,6 +4195,15 @@ ${
           )}
           <button
             type="button"
+            onClick={() => setShowConversation(!showConversation)}
+            className={`meeting-icon-button rounded-md p-1.5 ${showConversation ? "" : "is-active"}`}
+            aria-label={showConversation ? "Hide conversation" : "Show conversation"}
+            title={showConversation ? "Hide conversation (full-width answers)" : "Show conversation"}
+          >
+            {showConversation ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowDetails(!showDetails)}
             className={`meeting-icon-button rounded-md p-1.5 ${showDetails ? "is-active" : ""}`}
             aria-label="Meeting details"
@@ -4265,10 +4293,16 @@ ${
       )}
 
       <div
-        className={`grid ${compact ? "min-h-[260px]" : "min-h-[320px]"} flex-1 grid-cols-1 gap-2.5 md:grid-cols-2`}
+        className={`grid ${compact ? "min-h-[260px]" : "min-h-[320px]"} flex-1 grid-cols-1 gap-2.5 ${
+          showConversation ? "md:grid-cols-2" : ""
+        }`}
       >
         {/* Answers come first on narrow windows: they are what you look at mid-interview. */}
-        <div className="meeting-scroll-panel meeting-answer-panel order-1 flex max-h-[62vh] flex-col overflow-hidden rounded-xl md:order-2">
+        <div
+          className={`meeting-scroll-panel meeting-answer-panel order-1 flex flex-col overflow-hidden rounded-xl md:order-2 ${
+            showConversation ? "max-h-[62vh]" : "max-h-[80vh]"
+          }`}
+        >
           <div className="meeting-composer space-y-2 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="meeting-answer-title text-sm font-bold">
@@ -4432,6 +4466,7 @@ ${
           </div>
         </div>
 
+        {showConversation && (
         <div
           ref={transcriptScrollRef}
           className="meeting-scroll-panel meeting-transcript-panel order-2 max-h-[40vh] overflow-y-auto rounded-xl p-2.5 md:order-1 md:max-h-[62vh]"
@@ -4497,6 +4532,7 @@ ${
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );
