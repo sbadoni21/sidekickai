@@ -131,7 +131,7 @@ const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-6">
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="app-surface-card app-anim-rise rounded-xl p-3">
             <div className="text-[10px] uppercase tracking-wide text-slate-500">Meetings</div>
             <div className="text-lg font-bold text-slate-900 mt-1">{stats.totalMeetings}</div>
@@ -233,7 +233,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <div className="space-y-4 p-4">
-              <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-2">
                   <div className="text-[10px] uppercase tracking-wide text-slate-500">Started</div>
                   <div className="mt-1 text-[11px] font-semibold text-slate-700">

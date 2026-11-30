@@ -1,0 +1,25 @@
+Your task is to implement an intelligent routing system that automatically fails over to the next
+available provider in the merchant's priority list. This ensures payment processing continuity even
+when primary providers are unavailable.
+Business Rules:
+1. 2. 3. 4. Each merchant has an ordered list of preferred payment providers
+Route to the first ONLINE provider in the merchant's list
+If all providers in the list are OFFLINE, show service unavailable
+Assume that provider’s status can change dynamically in real-time
+Current Provider Status:
+* RazerPay → Offline (Maintenance)
+* PayNet → Online
+* Paydee → Offline (API Issues)
+* Stripe → Online
+Merchant Configurations:
+* Merchant A: [RazerPay, Paydee, PayNet]
+* Merchant B: [PayNet, Paydee, RazerPay]
+* Merchant C: [Paydee, PayNet, Stripe, RazerPay]
+* Merchant D: [Stripe, PayNet, RazerPay]
+* Merchant F: [Paydee, RazerPay]
+Expected Output:
+Merchant A: Redirecting to PayNet
+Merchant B: Redirecting to PayNet
+Merchant C: Redirecting to PayNet
+Merchant D: Redirecting to Stripe
+Merchant F: Payment Service not available

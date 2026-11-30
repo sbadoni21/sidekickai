@@ -442,17 +442,8 @@ Be thorough and educational.`;
   useEffect(() => {
     const updateDimensions = () => {
       if (contentRef.current) {
-        let contentHeight = contentRef.current.scrollHeight
-        const contentWidth = contentRef.current.scrollWidth
-        if (isTooltipVisible) {
-          contentHeight += tooltipHeight
-        }
-      if (!lockWindowResize) {
-  window.electronAPI.updateContentDimensions({
-    width: contentWidth,
-    height: contentHeight
-  })
-}
+        // Window sizing is owned by App.tsx (one measurement for the whole window);
+        // a second reporter here used to fight it and grow the window on every change.
 
       }
     }
@@ -631,48 +622,48 @@ const resizeObserver = new ResizeObserver(() => {
             <div className="app-anim-rise mt-4 mx-auto flex w-full flex-col liquid-glass chat-container p-4">
               {/* Mode Selector Bar */}
               <div className="mb-3 flex gap-2 items-center justify-between flex-wrap">
-                <div className="flex gap-1">
+                <div className="flex gap-0.5 rounded-lg border border-slate-900/10 bg-slate-900/5 p-0.5">
                   <button
                     onClick={() => setResponseMode("code-only")}
-                    className={`px-2 py-1 text-[9px] rounded transition-all ${
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
                       responseMode === "code-only"
-                        ? "bg-sky-500/85 text-white shadow-md"
-                        : "bg-white/20 text-gray-300 hover:bg-white/30"
+                        ? "bg-white text-slate-900 ring-1 ring-slate-900/10"
+                        : "bg-transparent text-slate-600 hover:bg-slate-900/5 hover:text-slate-900"
                     }`}
-                    title="Code only, minimal theory (2-3 sec)"
+                    aria-label="Code only, minimal theory (2-3 sec)"
                   >
                     💻 Code
                   </button>
                   <button
                     onClick={() => setResponseMode("theory-only")}
-                    className={`px-2 py-1 text-[9px] rounded transition-all ${
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
                       responseMode === "theory-only"
-                        ? "bg-indigo-500/85 text-white shadow-md"
-                        : "bg-white/20 text-gray-300 hover:bg-white/30"
+                        ? "bg-white text-slate-900 ring-1 ring-slate-900/10"
+                        : "bg-transparent text-slate-600 hover:bg-slate-900/5 hover:text-slate-900"
                     }`}
-                    title="Theory only, no code (3-4 sec)"
+                    aria-label="Theory only, no code (3-4 sec)"
                   >
                     📖 Theory
                   </button>
                   <button
                     onClick={() => setResponseMode("balanced")}
-                    className={`px-2 py-1 text-[9px] rounded transition-all ${
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
                       responseMode === "balanced"
-                        ? "bg-green-500/80 text-white shadow-md"
-                        : "bg-white/20 text-gray-300 hover:bg-white/30"
+                        ? "bg-white text-slate-900 ring-1 ring-slate-900/10"
+                        : "bg-transparent text-slate-600 hover:bg-slate-900/5 hover:text-slate-900"
                     }`}
-                    title="Balanced code + theory (3-5 sec)"
+                    aria-label="Balanced code + theory (3-5 sec)"
                   >
                     ⚖️ Balanced
                   </button>
                   <button
                     onClick={() => setResponseMode("detailed")}
-                    className={`px-2 py-1 text-[9px] rounded transition-all ${
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
                       responseMode === "detailed"
-                        ? "bg-orange-500/80 text-white shadow-md"
-                        : "bg-white/20 text-gray-300 hover:bg-white/30"
+                        ? "bg-white text-slate-900 ring-1 ring-slate-900/10"
+                        : "bg-transparent text-slate-600 hover:bg-slate-900/5 hover:text-slate-900"
                     }`}
-                    title="Detailed everything (8-12 sec)"
+                    aria-label="Detailed everything (8-12 sec)"
                   >
                     📚 Detailed
                   </button>
@@ -682,7 +673,7 @@ const resizeObserver = new ResizeObserver(() => {
                   {chatLoading && (
                     <button
                       onClick={handleStopGeneration}
-                      className="px-2 py-1 bg-red-500/80 hover:bg-red-600/80 text-white text-[9px] rounded flex items-center gap-1"
+                      className="px-2.5 py-1 border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold rounded-md flex items-center gap-1 transition-colors"
                     >
                       ⏹️ Stop
                     </button>
@@ -690,7 +681,7 @@ const resizeObserver = new ResizeObserver(() => {
                   {!chatLoading && lastUserPrompt && (
                     <button
                       onClick={handleRegenerate}
-                      className="px-2 py-1 bg-blue-500/80 hover:bg-blue-600/80 text-white text-[9px] rounded flex items-center gap-1"
+                      className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold rounded-md flex items-center gap-1 transition-colors"
                     >
                       🔄 Retry
                     </button>
@@ -699,25 +690,25 @@ const resizeObserver = new ResizeObserver(() => {
               </div>
 
               {/* Mode Info */}
-              <div className="mb-3 px-2 py-1 bg-white/10 rounded text-[9px] text-gray-300 text-center">
+              <div className="mb-3 px-2 py-1 text-[11px] text-slate-500 text-center">
                 {getModeDescription(responseMode)} • {getModeTiming(responseMode)}
               </div>
               
               {/* Context Indicator */}
               {contextMessage && (
-                <div className="mb-3 p-2 bg-blue-500/20 border border-blue-500/40 rounded-lg">
+                <div className="mb-3 p-2.5 bg-blue-50 border border-blue-200 rounded-lg">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1">
-                      <div className="text-[10px] text-blue-300 font-semibold mb-1">
+                      <div className="text-[11px] text-blue-700 font-semibold mb-1">
                         📎 Context Active
                       </div>
-                      <div className="text-[9px] text-gray-300 line-clamp-2">
+                      <div className="text-[11px] text-slate-600 line-clamp-2">
                         {contextMessage.substring(0, 150)}...
                       </div>
                     </div>
                     <button
                       onClick={handleClearContext}
-                      className="px-2 py-1 bg-red-500/80 hover:bg-red-600/80 text-white text-[9px] rounded"
+                      className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold rounded-md transition-colors"
                     >
                       Clear
                     </button>
@@ -727,15 +718,15 @@ const resizeObserver = new ResizeObserver(() => {
               
               <div 
                 ref={chatScrollRef}
-                className="flex-1 overflow-y-auto mb-3 p-3 rounded-lg bg-white/10 backdrop-blur-md max-h-96 min-h-[120px] glass-content border border-white/20 shadow-lg"
+                className="flex-1 overflow-y-auto mb-3 p-3 rounded-xl bg-slate-100/80 max-h-96 min-h-[120px] glass-content border border-slate-900/10"
               >
                 {chatMessages.length === 0 ? (
-                  <div className="text-sm text-gray-600 text-center mt-8">
+                  <div className="text-[13px] text-slate-600 text-center mt-8 leading-relaxed">
                     💬 Multi-Mode Coach - ☁️ {currentModel.model}
                     <br />
-                    <span className="text-xs text-gray-500">Choose your learning style above</span>
+                    <span className="text-xs text-slate-500">Choose your learning style above</span>
                     <br />
-                    <span className="text-xs text-gray-500">💻 Code-focused • 📖 Theory-focused • ⚖️ Balanced • 📚 Comprehensive</span>
+                    <span className="text-xs text-slate-500">💻 Code-focused • 📖 Theory-focused • ⚖️ Balanced • 📚 Comprehensive</span>
                   </div>
                 ) : (
                   <>
@@ -755,7 +746,7 @@ const resizeObserver = new ResizeObserver(() => {
                         {msg.role === "gemini" && msg.id && hoveredMessageId === msg.id && (
                           <button
                             onClick={() => handleCopyForFollowUp(msg.text)}
-                            className="absolute top-2 right-2 px-2 py-1 bg-blue-500/80 hover:bg-blue-600/80 text-white text-[9px] rounded opacity-0 group-hover:opacity-100 transition-all shadow-md flex items-center gap-1"
+                            className="absolute top-2 right-2 px-2 py-1 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold rounded-md opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1"
                           >
                             ⚡ Follow-up
                           </button>
@@ -776,7 +767,7 @@ const resizeObserver = new ResizeObserver(() => {
               >
                 <input
                   ref={chatInputRef}
-                  className="flex-1 rounded-lg px-3 py-2 bg-white/25 backdrop-blur-md text-gray-800 placeholder-gray-500 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400/60 border border-white/40 shadow-lg transition-all duration-200"
+                  className="flex-1 rounded-lg px-3 py-2 bg-white text-slate-800 placeholder-slate-400 text-[13px] focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 border border-slate-300 transition-colors duration-150 disabled:opacity-60"
                   placeholder={contextMessage ? "Ask follow-up..." : `Ask in ${responseMode} mode...`}
                   value={chatInput}
                   onChange={e => setChatInput(e.target.value)}
@@ -784,7 +775,7 @@ const resizeObserver = new ResizeObserver(() => {
                 />
                 <button
                   type="submit"
-                  className="p-2 rounded-lg bg-gray-600/80 hover:bg-gray-700/80 border border-gray-500/60 flex items-center justify-center transition-all duration-200 backdrop-blur-sm shadow-lg disabled:opacity-50"
+                  className="p-2 rounded-lg bg-blue-600 hover:bg-blue-700 border border-blue-600 flex items-center justify-center transition-colors duration-150 disabled:opacity-50"
                   disabled={chatLoading || !chatInput.trim()}
                   tabIndex={-1}
                 >
@@ -810,7 +801,7 @@ const resizeObserver = new ResizeObserver(() => {
       />
     </div>
   ) : (
-    <div className="mt-3 flex w-full justify-center rounded-2xl border border-white/35 bg-slate-900/55 p-4 backdrop-blur-md">
+    <div className="mt-3 flex w-full justify-center rounded-2xl border border-white/10 bg-slate-950/90 p-4">
       <MeetingMode
         onClose={closeMeetingMode}
         onMeetingSaved={onMeetingSaved}
@@ -820,7 +811,7 @@ const resizeObserver = new ResizeObserver(() => {
     </div>
   ))}
        {!isMeetingOnlyMode && isResourcesOpen && (
-  <div className="mt-3 w-full rounded-2xl border border-white/35 bg-slate-900/55 p-4 backdrop-blur-md">
+  <div className="mt-3 w-full rounded-2xl border border-white/10 bg-slate-950/90 p-4">
     <Resources onClose={() => setIsResourcesOpen(false)} />
   </div>
 )}

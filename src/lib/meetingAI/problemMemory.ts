@@ -22,34 +22,39 @@ const LANGUAGE_PATTERNS: LanguagePattern[] = [
   { pattern: /\bjavascript\b|\bjs\b|\bnode(?:\.js)?\b/i, label: "JavaScript" },
   { pattern: /\bpython\b|\bpy\b/i, label: "Python" },
   { pattern: /\bkotlin\b|\bkt\b/i, label: "Kotlin" },
-  { pattern: /\bswift\b/i, label: "Swift" },
+  // "a swift response/recovery" is English; only count Swift as a language in a code context.
+  { pattern: /\bswift\b(?=\s*(?:ui|code|language|program|function|class|struct|$|[?.,!]))|\b(?:in|using|with) swift\b|\bswiftui\b/i, label: "Swift" },
   { pattern: /\bphp\b/i, label: "PHP" },
   { pattern: /\bruby\b|\brb\b/i, label: "Ruby" },
   { pattern: /\bscala\b/i, label: "Scala" },
   { pattern: /\bdart\b|\bflutter\b/i, label: "Dart" },
   { pattern: /\bsql\b|\bmysql\b|\bpostgres(?:ql)?\b|\bsqlite\b/i, label: "SQL" },
   { pattern: /\bjava\b/i, label: "Java" },
-  { pattern: /\bc\+\+\b|\bcpp\b/i, label: "C++" },
-  { pattern: /\bc#\b|\bcsharp\b/i, label: "C#" },
-  { pattern: /\bgolang\b|\bgo\b/i, label: "Go" },
+  { pattern: /\bc\+\+(?!\w)|\bcpp\b/i, label: "C++" },
+  { pattern: /\bc#(?!\w)|\bcsharp\b/i, label: "C#" },
+  // Bare "go" is everyday English ("let's go with Java"); only count it after in/using.
+  { pattern: /\bgolang\b|\b(?:in|using) go\b(?!\s+(?:to|ahead|through|back|over|on|with)\b)/i, label: "Go" },
   { pattern: /\brust\b/i, label: "Rust" }
 ]
 
+// Several framework names are everyday English ("the next provider", "SOLID principles",
+// "nest the loops", "express checkout", "react to a failure", "guard rails"). Those require
+// the .js/js suffix or a code context, otherwise a plain Java question turned into Next.js.
 const FRAMEWORK_PATTERNS: FrameworkPattern[] = [
-  { pattern: /\bnext(?:\.js|js)?\b/i, label: "Next.js" },
+  { pattern: /\bnext(?:\.js|js|\s+js)\b/i, label: "Next.js" },
   { pattern: /\breact native\b/i, label: "React Native" },
-  { pattern: /\breact(?:\.js|js)?\b/i, label: "React" },
+  { pattern: /\breact(?:\.js|js)?\b(?!\s+(?:to|quickly|when|if|accordingly)\b)/i, label: "React" },
   { pattern: /\bangular\b/i, label: "Angular" },
   { pattern: /\bvue(?:\.js|js)?\b/i, label: "Vue" },
   { pattern: /\bnuxt(?:\.js|js)?\b/i, label: "Nuxt" },
   { pattern: /\bsveltekit\b/i, label: "SvelteKit" },
   { pattern: /\bsvelte\b/i, label: "Svelte" },
   { pattern: /\bremix\b/i, label: "Remix" },
-  { pattern: /\bsolid(?:\.js|js)?\b/i, label: "SolidJS" },
+  { pattern: /\bsolid(?:\.js|js|\s+js)\b/i, label: "SolidJS" },
   { pattern: /\bpreact\b/i, label: "Preact" },
   { pattern: /\bastro\b/i, label: "Astro" },
-  { pattern: /\bexpress(?:\.js|js)?\b/i, label: "Express" },
-  { pattern: /\bnest(?:\.js|js)?\b/i, label: "NestJS" },
+  { pattern: /\bexpress(?:\.js|js|\s+js)\b|\bexpress\s+(?:app|server|router|middleware|route|api|backend)\b|\b(?:in|using|with) express\b/i, label: "Express" },
+  { pattern: /\bnest(?:\.js|js|\s+js)\b/i, label: "NestJS" },
   { pattern: /\bfastify\b/i, label: "Fastify" },
   { pattern: /\bkoa\b/i, label: "Koa" },
   { pattern: /\bhapi\b/i, label: "Hapi" },
@@ -58,7 +63,7 @@ const FRAMEWORK_PATTERNS: FrameworkPattern[] = [
   { pattern: /\bfastapi\b/i, label: "FastAPI" },
   { pattern: /\bspring boot\b/i, label: "Spring Boot" },
   { pattern: /\blaravel\b/i, label: "Laravel" },
-  { pattern: /\bruby on rails\b|\brails\b/i, label: "Ruby on Rails" },
+  { pattern: /\bruby on rails\b|(?<!guard[\s-]?)\brails\b(?!\s+(?:for|around|on)\b)/i, label: "Ruby on Rails" },
   { pattern: /\basp\.?net core\b|\.net core\b/i, label: "ASP.NET Core" },
   { pattern: /\bflutter\b/i, label: "Flutter" },
   { pattern: /\bexpo\b/i, label: "Expo" },
@@ -105,6 +110,10 @@ export const normalizeLanguageLabel = (value: string | undefined | null): string
   const trimmed = value.trim()
   if (!trimmed) return undefined
   if (/^(none|unspecified|null|undefined)$/i.test(trimmed)) return undefined
+  if (/^go(lang)?$/i.test(trimmed)) return "Go"
+  // Code-fence tags the answer prompt itself asks for on React-style frameworks.
+  if (/^tsx$/i.test(trimmed)) return "TypeScript"
+  if (/^jsx$/i.test(trimmed)) return "JavaScript"
 
   for (const entry of LANGUAGE_PATTERNS) {
     if (entry.pattern.test(trimmed)) {
@@ -130,14 +139,29 @@ export const normalizeFrameworkLabel = (value: string | undefined | null): strin
   return trimmed
 }
 
-export const inferFrameworkFromText = (text: string): string | undefined => {
-  for (const entry of FRAMEWORK_PATTERNS) {
-    if (entry.pattern.test(text)) {
-      return entry.label
+/**
+ * Returns the pattern that matches EARLIEST in the text (list order breaks ties, so the
+ * more specific "React Native" still beats "React"). Callers build text as
+ * `question \n context \n memory`, so a language named in the question wins over one that
+ * only appears in older context. Before, list order decided: "JavaScript" is listed before
+ * "Java", so "in java" lost whenever the context or memory mentioned JavaScript.
+ */
+const findEarliestMatch = <T extends { pattern: RegExp; label: string }>(
+  patterns: T[],
+  text: string
+): { label: string; index: number } | undefined => {
+  let best: { label: string; index: number } | undefined
+  for (const entry of patterns) {
+    const index = text.search(entry.pattern)
+    if (index >= 0 && (!best || index < best.index)) {
+      best = { label: entry.label, index }
     }
   }
-  return undefined
+  return best
 }
+
+export const inferFrameworkFromText = (text: string): string | undefined =>
+  findEarliestMatch(FRAMEWORK_PATTERNS, text)?.label
 
 export const inferDefaultLanguageForFramework = (framework: string | undefined | null): string | undefined => {
   const normalized = normalizeFrameworkLabel(framework)
@@ -184,12 +208,32 @@ export const inferDefaultLanguageForFramework = (framework: string | undefined |
 }
 
 export const inferLanguageFromText = (text: string): string | undefined => {
-  for (const entry of LANGUAGE_PATTERNS) {
-    if (entry.pattern.test(text)) {
-      return entry.label
-    }
+  const language = findEarliestMatch(LANGUAGE_PATTERNS, text)
+  const framework = findEarliestMatch(FRAMEWORK_PATTERNS, text)
+  const frameworkLanguage = framework ? inferDefaultLanguageForFramework(framework.label) : undefined
+  // "in spring boot" in the question should beat "javascript" further down in the context.
+  if (frameworkLanguage && framework && (!language || framework.index < language.index)) {
+    return frameworkLanguage
   }
-  return inferDefaultLanguageForFramework(inferFrameworkFromText(text))
+  return language?.label ?? frameworkLanguage
+}
+
+/**
+ * A pasted or on-screen coding exercise: a long task statement ("Scenario: ... The engine
+ * should: ... Requirements: ...") that also mentions code. Such a statement often contains
+ * everyday words ("apply", "error", "edge cases") that would otherwise pick a narrower intent.
+ */
+const isCodingTaskStatement = (question: string): boolean => {
+  if (question.length < 180) return false
+  const looksLikeTask =
+    /\b(requirements?|scenario|task|problem statement|you are (?:building|asked|given|tasked|required)|write a (?:program|class|function|method|solution)|(?:engine|program|system|function|class|service|method|application|solution|code) (?:should|must|needs to))\b/i.test(
+      question
+    )
+  const mentionsCode =
+    /\b[A-Z][A-Za-z]*<[^>\n]{1,40}>|\b(interface|class|method|function|print|prints|returns?|output|input|array|list|map|hashmap|string|integer|lambda|stream|java|python|c\+\+|javascript|typescript|kotlin|golang)\b/i.test(
+      question
+    )
+  return looksLikeTask && mentionsCode
 }
 
 export const inferCodingIntent = (question: string, contextWindow = ""): CodingIntent => {
@@ -201,6 +245,10 @@ export const inferCodingIntent = (question: string, contextWindow = ""): CodingI
 
   if (/\b(system design|design a|scalable|throughput|latency|cache|load balancer|database design)\b/i.test(haystack)) {
     return "system_design"
+  }
+
+  if (isCodingTaskStatement(question)) {
+    return "write_code"
   }
 
   if (/\b(debug|fix|bug|broken|failing|not working|error|issue|why (?:is|does|did).*(?:fail|break)|what is wrong)\b/i.test(haystack)) {
@@ -248,11 +296,25 @@ export const inferCodingIntent = (question: string, contextWindow = ""): CodingI
     return "write_code"
   }
 
+  if (
+    /\b(write|code|build|create)\b[\s\S]{0,40}\b(function|method|class|controller|component|endpoint|api|query|program|script|algorithm|hook|test)\b/i.test(
+      haystack
+    )
+  ) {
+    return "write_code"
+  }
+
   if (/\b(explain|difference|what is|how does|why does|clarify|what are)\b/i.test(haystack)) {
     return "clarify"
   }
 
-  if (/\b(call|apply|bind|prototype|closure|promise|event loop|hoisting)\b/i.test(haystack)) {
+  // JS trivia. "call"/"apply"/"bind" are everyday English words ("Apply the fee rule"),
+  // so they only count as .call()/.apply()/.bind() or when named together.
+  if (
+    /(\.(?:call|apply|bind)\b|\b(?:call|apply|bind)\s*\(|\bcall\b[\s\S]{0,16}\bapply\b|\bprototype|\bclosures?\b|\bpromises?\b|\bevent loop\b|\bhoisting\b)/i.test(
+      haystack
+    )
+  ) {
     return "theory"
   }
 
@@ -290,11 +352,15 @@ export const inferMeetingIntent = (
   contextWindow = "",
   role: MeetingRole = "developer"
 ): CodingIntent => {
-  if (role === "product_manager") {
-    return inferProductManagerIntent(question, contextWindow)
-  }
+  const infer = role === "product_manager" ? inferProductManagerIntent : inferCodingIntent
 
-  return inferCodingIntent(question, contextWindow)
+  // Classify the question on its own first. The conversation context is long and full of
+  // incidental words ("example", "create", "error", ...) that used to flip plain concept
+  // questions like "What is Spring Boot?" into write_code. Context is only a tiebreaker
+  // for questions that carry no signal by themselves ("and the other one?").
+  const fromQuestion = infer(question, "")
+  if (fromQuestion !== "other") return fromQuestion
+  return infer(question, contextWindow)
 }
 
 export const isCodeHeavyIntent = (intent: CodingIntent): boolean =>

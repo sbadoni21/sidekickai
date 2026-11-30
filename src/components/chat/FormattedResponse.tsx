@@ -1,7 +1,6 @@
 // src/components/chat/FormattedResponse.tsx
 import React from 'react';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { dracula } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { SyntaxHighlighter, dracula } from "../../lib/syntaxHighlighter";
 import { parseLLMResponse, ParsedLLMResponse } from '../../utils/lmResponseParser';
 
 interface FormattedResponseProps {
@@ -17,12 +16,12 @@ export const FormattedResponse: React.FC<FormattedResponseProps> = ({ content, c
       {/* Display thoughts/analysis if available */}
       {parsed.metadata?.thoughts && parsed.metadata.thoughts.length > 0 && (
         <div className="thoughts-section">
-          <h3 className="text-xs font-semibold text-white mb-2">Analysis:</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide opacity-60 mb-2">Analysis:</h3>
           <div className="space-y-1.5">
             {parsed.metadata.thoughts.map((thought, index) => (
-              <div key={index} className="flex items-start gap-2 text-xs text-gray-100">
-                <div className="w-1 h-1 rounded-full bg-blue-400/80 mt-1.5 shrink-0" />
-                <div className="leading-relaxed text-black">{thought}</div>
+              <div key={index} className="flex items-start gap-2 text-[13px]">
+                <div className="w-1 h-1 rounded-full bg-blue-500 mt-2 shrink-0" />
+                <div className="leading-relaxed">{thought}</div>
               </div>
             ))}
           </div>
@@ -55,7 +54,7 @@ export const FormattedResponse: React.FC<FormattedResponseProps> = ({ content, c
       {/* Display structured solution */}
       {parsed.type === 'structured' && (
         <div className="solution-section">
-          <h3 className="text-xs font-semibold text-white mb-2">Solution:</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide opacity-60 mb-2">Solution:</h3>
           <SyntaxHighlighter
             language={parsed.language || 'python'}
             style={dracula}
@@ -79,7 +78,7 @@ export const FormattedResponse: React.FC<FormattedResponseProps> = ({ content, c
       {/* Display plain text */}
       {parsed.type === 'text' && (
         <div className="text-section">
-          <div className="text-xs text-black leading-relaxed whitespace-pre-wrap">
+          <div className="text-[13px] leading-relaxed whitespace-pre-wrap max-w-[72ch]">
             {parsed.content}
           </div>
         </div>
@@ -87,20 +86,20 @@ export const FormattedResponse: React.FC<FormattedResponseProps> = ({ content, c
 
       {/* Display complexity information */}
       {parsed.metadata?.complexity && (parsed.metadata.complexity.time || parsed.metadata.complexity.space) && (
-        <div className="complexity-section mt-3 pt-3 border-t border-gray-700/50">
-          <h3 className="text-xs font-semibold text-white mb-2">Complexity:</h3>
+        <div className="complexity-section mt-3 pt-3 border-t border-slate-500/20">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide opacity-60 mb-2">Complexity:</h3>
           <div className="space-y-1">
             {parsed.metadata.complexity.time && (
-              <div className="flex items-center gap-2 text-xs text-gray-100">
-                <div className="w-1 h-1 rounded-full bg-blue-400/80 shrink-0" />
+              <div className="flex items-center gap-2 text-xs">
+                <div className="w-1 h-1 rounded-full bg-blue-500 shrink-0" />
                 <div>
                   <strong>Time:</strong> {parsed.metadata.complexity.time}
                 </div>
               </div>
             )}
             {parsed.metadata.complexity.space && (
-              <div className="flex items-center gap-2 text-xs text-gray-100">
-                <div className="w-1 h-1 rounded-full bg-blue-400/80 shrink-0" />
+              <div className="flex items-center gap-2 text-xs">
+                <div className="w-1 h-1 rounded-full bg-blue-500 shrink-0" />
                 <div>
                   <strong>Space:</strong> {parsed.metadata.complexity.space}
                 </div>

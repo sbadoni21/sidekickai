@@ -102,6 +102,7 @@ const App: React.FC = () => {
     rafId: null
   })
   const [isWindowResizing, setIsWindowResizing] = useState(false)
+  const [isCollapsed, setIsCollapsed] = useState(false)
 
   // Effect for height monitoring
   useEffect(() => {
@@ -124,44 +125,110 @@ const App: React.FC = () => {
     }
   }, [])
 
-  useEffect(() => {
-    if (!containerRef.current) return
+  // Auto-fit the window to its content.
+  //
+  // The old version reported the shell's scrollWidth/scrollHeight. Both can only grow:
+  // the shell is width:100% / min-height:100% of the window, so every report made the
+  // window a bit bigger (+32px width per round) and it could never shrink back. It also
+  // ran a subtree MutationObserver, so every token, transcript partial and timer tick
+  // triggered an IPC round-trip and a window setBounds.
+  //
+  // Now: width is a per-view preference sent once when the view changes (the window
+  // width is otherwise left to the user), height is the page's natural height so it can
+  // shrink, and reports are coalesced to one per animation frame and skipped if unchanged.
+  // Once the user resizes the window by hand, the main process stops auto-fitting.
+  const contentAreaRef = useRef<HTMLDivElement>(null)
+  const lastReportedRef = useRef<{ width: number; height: number }>({ width: -1, height: -1 })
 
-    const updateHeight = () => {
-      if (!containerRef.current) return
-      if (isWindowResizing) return
-      const height = containerRef.current.scrollHeight
-      const width = containerRef.current.scrollWidth
-      electronAPI?.updateContentDimensions({ width, height })
+  useEffect(() => {
+    const shell = containerRef.current
+    if (!shell || !electronAPI?.updateContentDimensions) return
+
+    const preferredWidth =
+      !currentUser
+        ? 480
+        : view === "workspace"
+        ? 1200
+        : view === "dashboard"
+        ? 960
+        : view === "queue" && queueMode === "meeting"
+        ? 920
+        : 760
+    let pendingWidth = preferredWidth // sent once per view change, then 0 = keep width
+    let frame: number | null = null
+
+    const measureHeight = (): number => {
+      const content = contentAreaRef.current
+      if (content) {
+        const page = content.firstElementChild as HTMLElement | null
+        const style = getComputedStyle(content)
+        const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+        // Absolutely-positioned overlays (e.g. the Queue tooltip) don't count toward the
+        // page's height but do overflow the scroll area; include that overflow so they are
+        // not clipped. When nothing overflows, scrollHeight === clientHeight and the page's
+        // own height wins, so the window can still shrink.
+        const overflowHeight =
+          content.scrollHeight > content.clientHeight + 1 ? content.scrollHeight - padding : 0
+        const pageHeight = Math.max(
+          page ? Math.max(page.scrollHeight, page.getBoundingClientRect().height) : 0,
+          overflowHeight
+        )
+        return Math.ceil(shell.offsetHeight - content.clientHeight + pageHeight + padding)
+      }
+      // Signed-out screen: no scroll area, so use the bottom of the lowest child,
+      // or the overflow height if something (e.g. a tooltip) spills past the shell.
+      if (shell.scrollHeight > shell.clientHeight + 1) return shell.scrollHeight
+      const top = shell.getBoundingClientRect().top
+      let bottom = 0
+      Array.from(shell.children).forEach((child) => {
+        bottom = Math.max(bottom, child.getBoundingClientRect().bottom - top)
+      })
+      return Math.ceil(bottom + 2)
     }
 
-    const resizeObserver = new ResizeObserver(() => {
-      updateHeight()
-    })
+    const report = () => {
+      frame = null
+      // While collapsed to a dot the page is hidden; measuring it would resize the dot.
+      if (isWindowResizing || isCollapsed) return
+      const height = measureHeight()
+      const width = pendingWidth
+      const last = lastReportedRef.current
+      if (width === 0 && Math.abs(height - last.height) < 2) return
+      lastReportedRef.current = { width: width || last.width, height }
+      pendingWidth = 0
+      electronAPI.updateContentDimensions({ width, height })
+    }
+    const schedule = () => {
+      if (frame === null) frame = requestAnimationFrame(report)
+    }
 
-    // Initial height update
-    updateHeight()
-
-    // Observe for changes
-    resizeObserver.observe(containerRef.current)
-
-    // Also update height when view changes
+    const resizeObserver = new ResizeObserver(schedule)
+    const observeTargets = () => {
+      resizeObserver.disconnect()
+      resizeObserver.observe(shell)
+      const content = contentAreaRef.current
+      if (content?.firstElementChild) resizeObserver.observe(content.firstElementChild)
+    }
+    observeTargets()
+    // Only direct-child swaps (a page replacing its root) need a re-observe; this is
+    // childList-only, not the old subtree/characterData observer.
     const mutationObserver = new MutationObserver(() => {
-      updateHeight()
+      observeTargets()
+      schedule()
     })
-
-    mutationObserver.observe(containerRef.current, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true
-    })
+    if (contentAreaRef.current) mutationObserver.observe(contentAreaRef.current, { childList: true })
+    // Absolutely-positioned popovers (e.g. ModelPicker's menu) don't resize the page,
+    // so they announce open/close and the window re-measures to fit them.
+    window.addEventListener("overlay-content-changed", schedule)
+    schedule()
 
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
       resizeObserver.disconnect()
       mutationObserver.disconnect()
+      window.removeEventListener("overlay-content-changed", schedule)
     }
-  }, [view, queueMode, isWindowResizing]) // Re-run when view/meeting mode or resize mode changes
+  }, [view, queueMode, isWindowResizing, currentUser, isCollapsed])
 
   useEffect(() => {
     if (!electronAPI) {
@@ -337,10 +404,48 @@ const App: React.FC = () => {
       aria-label="Resize window"
       className={`window-resize-grip${isWindowResizing ? " window-resize-grip-active" : ""}`}
       onMouseDown={handleResizeMouseDown}
-      title="Drag to resize"
       type="button"
     />
   )
+
+  // Thin strips on the left, right and bottom edges that drag the window, like the top bar.
+  const edgeDragStrips = (
+    <>
+      <div className="window-edge-drag window-edge-drag-left" aria-hidden />
+      <div className="window-edge-drag window-edge-drag-right" aria-hidden />
+      <div className="window-edge-drag window-edge-drag-bottom" aria-hidden />
+    </>
+  )
+
+  const handleCollapse = async () => {
+    if (!electronAPI?.setWindowCollapsed) return
+    // Hide the page first so it never flashes inside the tiny window.
+    setIsCollapsed(true)
+    try {
+      const result = await electronAPI.setWindowCollapsed(true)
+      if (!result.collapsed) setIsCollapsed(false)
+    } catch (error) {
+      console.error("Failed to collapse window:", error)
+      setIsCollapsed(false)
+    }
+  }
+
+  const handleExpand = async () => {
+    try {
+      await electronAPI?.setWindowCollapsed?.(false)
+    } catch (error) {
+      console.error("Failed to expand window:", error)
+    }
+    setIsCollapsed(false)
+  }
+
+  const collapsedDot = isCollapsed ? (
+    <div className="collapsed-dot">
+      <button type="button" className="collapsed-dot-button" onClick={handleExpand} aria-label="Restore window" title="Restore">
+        <span className="collapsed-dot-core" />
+      </button>
+    </div>
+  ) : null
 
   const handleLogout = () => {
     logoutUser()
@@ -423,6 +528,7 @@ const App: React.FC = () => {
             setView("dashboard")
           }}
         />
+        {edgeDragStrips}
         {resizeGrip}
       </div>
     )
@@ -435,7 +541,7 @@ const App: React.FC = () => {
         isIncognitoMode ? "app-incognito-mode" : ""
       } ${isIncognitoAnimating ? "app-incognito-animating" : ""} ${
         isMeetingOverlayView ? "app-window-shell-meeting" : ""
-      }`}
+      } ${isCollapsed ? "is-collapsed" : ""}`}
     >
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
@@ -449,8 +555,10 @@ const App: React.FC = () => {
               onNavigate={handleAppNavigation}
               onToggleIncognito={handleToggleIncognitoMode}
               onLogout={handleLogout}
+              onMinimize={handleCollapse}
             />
             <div
+              ref={contentAreaRef}
               className={`app-auth-content min-h-0 flex-1 overflow-auto ${
                 isMeetingOverlayView ? "app-auth-content-meeting" : ""
               }`}
@@ -482,7 +590,9 @@ const App: React.FC = () => {
           <ToastViewport />
         </ToastProvider>
       </QueryClientProvider>
+      {edgeDragStrips}
       {resizeGrip}
+      {collapsedDot}
     </div>
   )
 }

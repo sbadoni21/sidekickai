@@ -406,10 +406,16 @@ const normalizeMeetingAnalytics = (
 
 const LOCAL_MEETINGS_PREFIX = "cluely_meetings_v1_"
 
-const readEnv = (key: string): string => {
-  const value = (import.meta.env[key] as string | undefined) || ""
-  return value.trim()
+// Each key must be read with a static `import.meta.env.VITE_X` expression. A dynamic
+// `import.meta.env[key]` makes Vite inline the WHOLE env object into the bundle,
+// which leaked every VITE_* value (including secrets) into the shipped JS.
+const RENDERER_ENV = {
+  VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL as string | undefined,
+  VITE_SUPABASE_DB_URL: import.meta.env.VITE_SUPABASE_DB_URL as string | undefined,
+  VITE_SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 }
+
+const readEnv = (key: keyof typeof RENDERER_ENV): string => (RENDERER_ENV[key] || "").trim()
 
 const toTimestamp = (value: string | null | undefined): number | undefined => {
   if (!value) return undefined

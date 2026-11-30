@@ -1,5 +1,18 @@
 type MeetingAudioSource = "user" | "interviewer"
 
+/** Groq quota for one model (mirrors GroqRateLimitSnapshot in electron/LLMHelper.ts). */
+export interface LlmRateLimitSnapshot {
+  model: string
+  requestsLimit: number | null
+  requestsRemaining: number | null
+  requestsResetAt: number | null
+  tokensLimit: number | null
+  tokensRemaining: number | null
+  tokensResetAt: number | null
+  rateLimitedAt: number | null
+  updatedAt: number
+}
+
 interface MeetingNote {
   timestamp: number
   speaker: string
@@ -38,6 +51,21 @@ interface MeetingSttStatus {
 }
 
 type MeetingSttProvider = "auto" | "elevenlabs" | "google" | "groq" | "puter"
+
+interface LlmModelOption {
+  provider: "claude" | "groq"
+  model: string
+  label: string
+  note: string
+  /** False when that provider's API key is missing. */
+  available: boolean
+}
+
+interface LlmModelOptionsResult {
+  provider: "ollama" | "groq" | "claude"
+  model: string
+  options: LlmModelOption[]
+}
 
 interface MeetingStartOptions {
   sttProvider?: MeetingSttProvider
@@ -88,9 +116,12 @@ export interface ElectronAPI {
   moveWindowUp: () => Promise<void>
   moveWindowDown: () => Promise<void>
   resizeWindowBy: (payload: { deltaWidth: number; deltaHeight: number }) => Promise<void>
+  setWindowCollapsed: (collapsed: boolean) => Promise<{ collapsed: boolean }>
   analyzeAudioFromBase64: (data: string, mimeType: string) => Promise<{ text: string; timestamp: number }>
   analyzeAudioFile: (path: string) => Promise<{ text: string; timestamp: number }>
-  getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "groq"; model: string; isOllama: boolean }>
+  getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "groq" | "claude"; model: string; isOllama: boolean }>
+  getLlmModelOptions: () => Promise<LlmModelOptionsResult>
+  setLlmModel: (provider: "claude" | "groq", model: string) => Promise<{ success: boolean; error?: string }>
   getAvailableOllamaModels: () => Promise<string[]>
   switchToOllama: (model?: string, url?: string) => Promise<{ success: boolean; error?: string }>
   switchToGroq: (apiKey?: string) => Promise<{ success: boolean; error?: string }>
@@ -137,6 +168,20 @@ export interface ElectronAPI {
   audio: {
     sendPCM: (buffer: ArrayBuffer, source?: MeetingAudioSource) => void
   }
+  llmChatStream: (prompt: string, onDelta: (delta: string) => void) => Promise<string>
+  getLlmRateLimits: () => Promise<LlmRateLimitSnapshot[]>
+  onLlmRateLimits: (callback: (snapshots: LlmRateLimitSnapshot[]) => void) => () => void
+  /** Fires when a rate-limited Groq model was swapped for another free one for a single request. */
+  onLlmModelFallback: (callback: (payload: { from: string; to: string }) => void) => () => void
+  vector: {
+    status: () => { configured: boolean; missing: string[] }
+    request: (
+      operation: "upsert-data" | "delete" | "query-data",
+      namespace: string,
+      method: "POST" | "DELETE",
+      body?: unknown
+    ) => Promise<unknown>
+  }
   meeting: {
     start: (
       title: string,
@@ -146,7 +191,7 @@ export interface ElectronAPI {
     pause: () => Promise<{ success: boolean; error?: string }>
     resume: () => Promise<{ success: boolean; error?: string }>
     stop: () => Promise<{ success: boolean; meeting?: Meeting; error?: string }>
-    transcribeChunk: (audioBase64: string, mimeType: string) => Promise<{ success: boolean; transcript?: string; error?: string }>
+    transcribeChunk: (audioBase64: string, mimeType: string, source?: MeetingAudioSource) => Promise<{ success: boolean; transcript?: string; error?: string }>
     respondPuterTranscribe: (
       requestId: string,
       payload: { success: boolean; transcript?: string; error?: string }

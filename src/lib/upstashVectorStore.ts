@@ -52,8 +52,20 @@ export interface UpstashSyncResult {
   error?: string
 }
 
-const UPSTASH_VECTOR_URL = (import.meta.env.VITE_UPSTASH_VECTOR_REST_URL || "").trim().replace(/\/$/, "")
-const UPSTASH_VECTOR_TOKEN = (import.meta.env.VITE_UPSTASH_VECTOR_REST_TOKEN || "").trim()
+// Credentials live in the main process (see "vector:request" in electron/ipcHandlers.ts).
+// Never read the token via import.meta.env here: Vite inlines it into the shipped bundle.
+type VectorOperation = "upsert-data" | "delete" | "query-data"
+let cachedVectorStatus: { configured: boolean; missing: string[] } | null = null
+const readVectorStatus = () => {
+  if (!cachedVectorStatus) {
+    try {
+      cachedVectorStatus = window.electronAPI.vector.status()
+    } catch {
+      cachedVectorStatus = { configured: false, missing: ["UPSTASH_VECTOR_REST_URL", "UPSTASH_VECTOR_REST_TOKEN"] }
+    }
+  }
+  return cachedVectorStatus
+}
 const MANIFEST_PREFIX = "cluely_vector_manifest_v1_"
 
 const normalizeUserNamespace = (userId: string): string => {
@@ -82,16 +94,14 @@ const saveStoredManifest = (userId: string, vectorIds: string[]) => {
   localStorage.setItem(localManifestKey(userId), JSON.stringify(vectorIds))
 }
 
-const isConfigured = (): boolean => Boolean(UPSTASH_VECTOR_URL && UPSTASH_VECTOR_TOKEN)
+const isConfigured = (): boolean => readVectorStatus().configured
 
 export const getUpstashVectorConfigStatus = (): {
   configured: boolean
   missing: string[]
   namespaceExample: string
 } => {
-  const missing: string[] = []
-  if (!UPSTASH_VECTOR_URL) missing.push("VITE_UPSTASH_VECTOR_REST_URL")
-  if (!UPSTASH_VECTOR_TOKEN) missing.push("VITE_UPSTASH_VECTOR_REST_TOKEN")
+  const { missing } = readVectorStatus()
   return {
     configured: missing.length === 0,
     missing,
@@ -101,17 +111,6 @@ export const getUpstashVectorConfigStatus = (): {
 
 export const isUpstashVectorConfigured = (): boolean => isConfigured()
 
-const buildEndpoint = (
-  operation: "upsert-data" | "delete" | "query-data",
-  namespace: string
-): string => {
-  return `${UPSTASH_VECTOR_URL}/${operation}/${encodeURIComponent(namespace)}`
-}
-
-const vectorHeaders = (): Record<string, string> => ({
-  Authorization: `Bearer ${UPSTASH_VECTOR_TOKEN}`,
-  "Content-Type": "application/json"
-})
 
 const chunkText = (text: string, chunkSize = 850, overlap = 120): string[] => {
   const normalized = text.replace(/\r\n/g, "\n").trim()
@@ -215,25 +214,12 @@ const toVectorPayloads = (userId: string, resources: UserResources): UpstashVect
   return vectors
 }
 
-const requestJson = async (
-  url: string,
+const requestJson = (
+  operation: VectorOperation,
+  namespace: string,
   method: "POST" | "DELETE",
   body?: unknown
-) => {
-  const response = await fetch(url, {
-    method,
-    headers: vectorHeaders(),
-    body: body ? JSON.stringify(body) : undefined
-  })
-
-  if (!response.ok) {
-    const errorText = await response.text()
-    throw new Error(`Upstash ${response.status}: ${errorText}`)
-  }
-
-  if (response.status === 204) return null
-  return response.json()
-}
+): Promise<any> => window.electronAPI.vector.request(operation, namespace, method, body)
 
 const parseQueryMatches = (payload: any): UpstashQueryMatch[] => {
   const rawMatches = Array.isArray(payload)
@@ -298,10 +284,10 @@ export const syncWorkspaceVectors = async (
 
   try {
     if (idsToDelete.length > 0) {
-      await requestJson(buildEndpoint("delete", namespace), "DELETE", { ids: idsToDelete })
+      await requestJson("delete", namespace, "DELETE", { ids: idsToDelete })
     }
     if (vectors.length > 0) {
-      await requestJson(buildEndpoint("upsert-data", namespace), "POST", vectors)
+      await requestJson("upsert-data", namespace, "POST", vectors)
     }
     saveStoredManifest(userId, nextIds)
     return {
@@ -328,7 +314,7 @@ export const queryWorkspaceVectors = async (
   if (!query.trim()) return []
 
   const namespace = normalizeUserNamespace(userId)
-  const payload = await requestJson(buildEndpoint("query-data", namespace), "POST", {
+  const payload = await requestJson("query-data", namespace, "POST", {
     data: query,
     topK: Math.max(1, Math.min(12, Math.floor(topK))),
     includeMetadata: true,

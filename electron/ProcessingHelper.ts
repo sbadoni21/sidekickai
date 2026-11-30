@@ -34,13 +34,16 @@ export class ProcessingHelper {
     }
 
     const apiKey = process.env.GROQ_API_KEY
-    if (!apiKey) {
+    const anthropicApiKey = (process.env.ANTHROPIC_API_KEY || "").trim()
+    if (!apiKey && !anthropicApiKey) {
       throw new Error(
-        "GROQ_API_KEY not found in environment variables. API-only mode requires a cloud key."
+        "Neither ANTHROPIC_API_KEY nor GROQ_API_KEY found in environment variables. API-only mode requires a cloud key."
       )
     }
 
-    console.log("[ProcessingHelper] Initializing in API-only mode (Groq)")
+    console.log(
+      `[ProcessingHelper] Initializing in API-only mode (${anthropicApiKey ? "Claude" : "Groq"})`
+    )
     this.llmHelper = new LLMHelper(
       apiKey,
       false,
@@ -48,7 +51,10 @@ export class ProcessingHelper {
       ollamaUrl,
       groqModel,
       groqVisionModel,
-      groqBaseUrl
+      groqBaseUrl,
+      anthropicApiKey
+        ? { apiKey: anthropicApiKey, model: process.env.CLAUDE_MODEL?.trim() || undefined }
+        : undefined
     )
   }
 

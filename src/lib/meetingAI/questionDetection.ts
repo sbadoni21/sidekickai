@@ -5,7 +5,13 @@ import type {
   MeetingAudioSource,
   MeetingRole
 } from "./types"
-import { inferFrameworkFromText, inferLanguageFromText, inferMeetingIntent } from "./problemMemory"
+import {
+  inferFrameworkFromText,
+  inferLanguageFromText,
+  inferMeetingIntent,
+  normalizeFrameworkLabel,
+  normalizeLanguageLabel
+} from "./problemMemory"
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
 
@@ -368,6 +374,11 @@ const normalizeIntentLabel = (value: unknown): ModelQuestionClassification["inte
   return "other"
 }
 
+// The answer is written for normalized_question, so a "correction" that swaps a word answers a
+// different question (e.g. "module for paynet" became "model for the payment entity").
+const NORMALIZED_QUESTION_RULE = `- normalized_question must keep the asker's own words and meaning. Only fix punctuation, grammar, filler words, and speech-to-text mistakes that are certain from the context.
+- Never replace names, product or company names, acronyms, or technical terms with different words (e.g. keep "module" vs "model", keep "Paynet"). If a word is unfamiliar, keep it exactly as written.`
+
 export const classifyQuestionIntentWithModel = async (
   candidate: QuestionCandidate,
   invokeLlm: (prompt: string) => Promise<string>,
@@ -405,7 +416,8 @@ Rules:
 - Use "behavioral" for past-experience, leadership, conflict, ownership, or influence questions.
 - Use "clarify" for short conceptual definitions or comparisons.
 - If uncertain, lower confidence instead of hallucinating.
-- confidence must be in [0,1].`
+- confidence must be in [0,1].
+${NORMALIZED_QUESTION_RULE}`
     : `You are a strict intent classifier for live interview transcripts.
 Return STRICT JSON only.
 
@@ -440,7 +452,8 @@ Rules:
 - Use "dry_run" for trace / walkthrough requests.
 - Use "test_cases" for cases / edge-case enumeration requests.
 - If uncertain, lower confidence instead of hallucinating.
-- confidence must be in [0,1].`
+- confidence must be in [0,1].
+${NORMALIZED_QUESTION_RULE}`
 
   const fallbackUnderstanding = candidate.understanding
   try {
@@ -460,21 +473,31 @@ Rules:
       typeof parsed?.intent === "string" && parsed.intent.trim()
         ? normalizeIntentLabel(parsed.intent)
         : inferMeetingIntent(normalizedQuestion, candidate.contextWindow, role)
+    // The hint is a bare label ("Go", "none"), so normalize it rather than search it as prose:
+    // inferLanguageFromText("Go") misses (bare "go" needs "in go"), and "none" must mean none.
     const languageHint =
       typeof parsed?.language_hint === "string" && parsed.language_hint.trim()
-        ? inferLanguageFromText(parsed.language_hint.trim())
+        ? normalizeLanguageLabel(parsed.language_hint)
         : inferLanguageFromText(`${normalizedQuestion}\n${candidate.contextWindow}`)
     const frameworkHint =
       typeof parsed?.framework_hint === "string" && parsed.framework_hint.trim()
-        ? inferFrameworkFromText(parsed.framework_hint.trim()) || parsed.framework_hint.trim()
+        ? normalizeFrameworkLabel(parsed.framework_hint)
         : inferFrameworkFromText(`${normalizedQuestion}\n${candidate.contextWindow}`)
     const rationale =
       typeof parsed?.rationale === "string" ? parsed.rationale.trim() : undefined
 
-    const understandingRaw =
+    // The prompt asks for snake_case keys; accept camelCase too.
+    const qu =
       parsed?.question_understanding && typeof parsed.question_understanding === "object"
-        ? (parsed.question_understanding as Partial<CodingQuestionUnderstanding>)
+        ? (parsed.question_understanding as Record<string, unknown>)
         : null
+    const understandingRaw: Partial<CodingQuestionUnderstanding> | null = qu
+      ? {
+          problemStatement: (qu.problem_statement ?? qu.problemStatement) as string | undefined,
+          constraints: qu.constraints as string[] | undefined,
+          edgeCases: (qu.edge_cases ?? qu.edgeCases) as string[] | undefined
+        }
+      : null
 
     return {
       isQuestion,

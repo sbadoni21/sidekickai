@@ -1,8 +1,7 @@
 // Solutions.tsx
 import React, { useState, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "react-query"
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
-import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
+import { SyntaxHighlighter, dracula } from "../lib/syntaxHighlighter";
 import { parseLLMResponse, cleanLLMResponse } from "../utils/lmResponseParser"
 import FormattedResponse from "../components/chat/FormattedResponse"
 
@@ -35,7 +34,7 @@ export const ContentSection = ({
     </h2>
     {isLoading ? (
       <div className="mt-4 flex">
-        <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+        <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent motion-safe:animate-pulse">
           Extracting problem statement...
         </p>
       </div>
@@ -64,7 +63,7 @@ const ImprovedSolutionSection = ({
     {isLoading ? (
       <div className="space-y-1.5">
         <div className="mt-4 flex">
-          <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+          <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent motion-safe:animate-pulse">
             Loading solution...
           </p>
         </div>
@@ -96,7 +95,7 @@ const SolutionSection = ({
     {isLoading ? (
       <div className="space-y-1.5">
         <div className="mt-4 flex">
-          <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+          <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent motion-safe:animate-pulse">
             Loading solutions...
           </p>
         </div>
@@ -138,7 +137,7 @@ export const ComplexitySection = ({
       Complexity
     </h2>
     {isLoading ? (
-      <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+      <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent motion-safe:animate-pulse">
         Calculating complexity...
       </p>
     ) : (
@@ -249,15 +248,8 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
     // Height update logic
     const updateDimensions = () => {
       if (contentRef.current) {
-        let contentHeight = contentRef.current.scrollHeight
-        const contentWidth = contentRef.current.scrollWidth
-        if (isTooltipVisible) {
-          contentHeight += tooltipHeight
-        }
-        window.electronAPI.updateContentDimensions({
-          width: contentWidth,
-          height: contentHeight
-        })
+        // Window sizing is owned by App.tsx (one measurement for the whole window);
+        // a second reporter here used to fight it and grow the window on every change.
       }
     }
 
@@ -558,7 +550,7 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
           />
 
           {/* Main Content - Modified width constraints */}
-          <div className="w-full text-sm text-black bg-black/60 rounded-md">
+          <div className="w-full text-sm text-slate-100 bg-slate-950/90 border border-white/10 rounded-xl">
             <div className="rounded-lg overflow-hidden">
               <div className="px-4 py-3 space-y-4 max-w-full">
                 {/* Show Screenshot or Audio Result as main output if validation_type is manual */}
@@ -587,7 +579,7 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
                     {/* Show loading state when waiting for solution */}
                     {problemStatementData && !solutionData && (
                       <div className="mt-4 flex">
-                        <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+                        <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent motion-safe:animate-pulse">
                           {problemStatementData?.output_format?.subtype ===
                           "voice"
                             ? "Processing voice input..."

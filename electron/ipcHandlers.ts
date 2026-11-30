@@ -31,6 +31,13 @@ import {
   writeElevenLabsPCM,
   getActiveElevenLabsSources,
 } from "../main/speech/elevenlabsRealtimeSTT";
+import {
+  getGroqRateLimits,
+  groqRateLimitEvents,
+  llmFallbackEvents,
+  type GroqRateLimitSnapshot,
+  type LlmProvider
+} from "./LLMHelper"
 
 interface AudioPCMEventPayload {
   buffer: ArrayBuffer | Buffer | Uint8Array;
@@ -698,7 +705,10 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   const STREAM_FLUSH_INTERVAL_MS = readPositiveInt(
     process.env.STT_STREAM_FLUSH_INTERVAL_MS,
-    40,
+    // Streaming audio is now written directly in the "audio:pcm" handler; this timer
+    // only drains reconnect backlogs and feeds the chunked fallback, so it does not need
+    // to wake the main process 25x/sec.
+    100,
     15,
     500
   )
@@ -816,7 +826,8 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   const pushSttLatencySample = (latencyMs: number) => {
     if (!Number.isFinite(latencyMs) || latencyMs < 0) return
-    sttLatencySamples = [...sttLatencySamples.slice(-99), latencyMs]
+    sttLatencySamples.push(latencyMs)
+    if (sttLatencySamples.length > 100) sttLatencySamples.shift()
   }
 
   const emitRenderer = (channel: string, payload: unknown) => {
@@ -1013,6 +1024,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         const queue = pcmQueues[source]
         if (!queue || queue.length === 0) return
 
+        // Stream is reconnecting: keep the audio queued (bounded by MAX_PCM_QUEUE_CHUNKS)
+        // instead of writing it into a dead stream, so it is replayed once the stream is back.
+        if (activeStreamingProvider && !isStreamingSourceLive(source)) return
+
         if (activeStreamingProvider === "google") {
           for (
             let count = 0;
@@ -1155,10 +1170,14 @@ export function initializeIpcHandlers(appState: AppState): void {
         },
         onError: ({ source, message }: { source: MeetingAudioSource; message: string }): void => {
           handleStreamingProviderError(source, message).catch((): void => undefined)
+        },
+        // Reset the retry budget only once ElevenLabs confirms a session. Resetting on every
+        // start meant a connection that kept failing never fell through to the next provider.
+        onReady: (): void => {
+          reconnectAttempts = 0
         }
       })
       activeStreamingProvider = "elevenlabs"
-      reconnectAttempts = 0
       emitSttStatus("provider-started", "elevenlabs")
       ensureQueueFlushTimer()
       return true
@@ -1264,6 +1283,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     } finally {
       chunkTranscriptionInFlight = false
     }
+  }
+
+  const isStreamingSourceLive = (source: MeetingAudioSource): boolean => {
+    if (!selectedSources.includes(source)) return false
+    if (activeStreamingProvider === "google") return getActiveStreamingSources().includes(source)
+    if (activeStreamingProvider === "elevenlabs") return getActiveElevenLabsSources().includes(source)
+    return false
   }
 
   const enqueuePcm = (source: MeetingAudioSource, buffer: Buffer) => {
@@ -1536,8 +1562,70 @@ export function initializeIpcHandlers(appState: AppState): void {
     const meeting = appState.getCurrentMeeting()
     if (!meeting || !meeting.isRecording || meeting.isPaused) return
 
+    // Streaming providers accept writes directly. Writing here (instead of via the
+    // timer-driven queue) removes up to STREAM_FLUSH_INTERVAL_MS of latency and the
+    // chance of backpressure drops when the main process is briefly busy.
+    // Anything queued earlier (e.g. during a reconnect) is drained first to keep order.
+    if (activeStreamingProvider && isStreamingSourceLive(source)) {
+      const write = activeStreamingProvider === "google" ? writeGooglePCM : writeElevenLabsPCM
+      const backlog = pcmQueues[source]
+      while (backlog.length > 0) {
+        const queued = backlog.shift()
+        if (queued) write(queued, source)
+      }
+      write(buffer, source)
+      return
+    }
+
     enqueuePcm(source, buffer)
   })
+
+  // ---- Vector store proxy -------------------------------------------------------
+  // The token lives only in the main process. Prefer the non-VITE names; the VITE_
+  // names are still read for backward compatibility with existing .env files.
+  const readVectorConfig = () => ({
+    url: (process.env.UPSTASH_VECTOR_REST_URL || process.env.VITE_UPSTASH_VECTOR_REST_URL || "")
+      .trim()
+      .replace(/\/$/, ""),
+    token: (process.env.UPSTASH_VECTOR_REST_TOKEN || process.env.VITE_UPSTASH_VECTOR_REST_TOKEN || "").trim()
+  })
+  const VECTOR_OPERATIONS = new Set(["upsert-data", "delete", "query-data"])
+
+  ipcMain.on("vector:status", event => {
+    const { url, token } = readVectorConfig()
+    const missing: string[] = []
+    if (!url) missing.push("UPSTASH_VECTOR_REST_URL")
+    if (!token) missing.push("UPSTASH_VECTOR_REST_TOKEN")
+    event.returnValue = { configured: missing.length === 0, missing }
+  })
+
+  ipcMain.handle(
+    "vector:request",
+    async (
+      _event,
+      payload: { operation?: string; namespace?: string; method?: string; body?: unknown }
+    ) => {
+      const { url, token } = readVectorConfig()
+      if (!url || !token) throw new Error("Upstash vector store is not configured")
+      const operation = String(payload?.operation || "")
+      const namespace = String(payload?.namespace || "")
+      const method = payload?.method === "DELETE" ? "DELETE" : "POST"
+      if (!VECTOR_OPERATIONS.has(operation)) throw new Error(`Unsupported vector operation: ${operation}`)
+      if (!/^[A-Za-z0-9_-]{1,160}$/.test(namespace)) throw new Error("Invalid vector namespace")
+
+      const response = await fetch(`${url}/${operation}/${encodeURIComponent(namespace)}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: payload?.body !== undefined ? JSON.stringify(payload.body) : undefined,
+        signal: AbortSignal.timeout(10_000)
+      })
+      if (!response.ok) {
+        throw new Error(`Upstash ${response.status}: ${await response.text()}`)
+      }
+      if (response.status === 204) return null
+      return response.json()
+    }
+  )
 
   ipcMain.handle(
     "meeting:puter-transcribe-response",
@@ -1742,7 +1830,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   })
 
-  ipcMain.handle("meeting:transcribe-chunk", async (event, audioBase64: string, mimeType: string) => {
+  ipcMain.handle("meeting:transcribe-chunk", async (event, audioBase64: string, mimeType: string, chunkSource?: MeetingAudioSource) => {
+    const source: MeetingAudioSource = chunkSource === "interviewer" ? "interviewer" : "user"
     try {
       const sttProviders = providerChain.length > 0 ? providerChain : resolveSttProviderChain()
       const meeting = appState.getCurrentMeeting()
@@ -1755,7 +1844,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         audioBase64,
         mimeType,
         sttProviders,
-        "user"
+        source
       )
       const previousIndex = providerChainIndex
       const nextIndex = providerChain.indexOf(usedProvider)
@@ -1771,7 +1860,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       pushSttLatencySample(Date.now() - startedAt)
 
       if (transcript && transcript.trim()) {
-        emitTranscriptIfUnique("user", transcript)
+        emitTranscriptIfUnique(source, transcript)
         return { success: true, transcript }
       }
 
@@ -1985,6 +2074,31 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // Streaming chat: deltas are pushed on "llm:stream-delta" tagged with requestId; the
+  // invoke itself resolves with the full text. Groq can emit hundreds of tokens/sec, so
+  // deltas are coalesced into at most one IPC message per STREAM_DELTA_FLUSH_MS.
+  const STREAM_DELTA_FLUSH_MS = 50
+  ipcMain.handle("llm-chat-stream", async (event, requestId: string, message: string) => {
+    const sender = event.sender
+    let pending = ""
+    let timer: NodeJS.Timeout | null = null
+    const flush = () => {
+      timer = null
+      if (!pending || sender.isDestroyed()) return
+      sender.send("llm:stream-delta", { requestId, delta: pending })
+      pending = ""
+    }
+    try {
+      return await appState.processingHelper.getLLMHelper().chatStream(message, delta => {
+        pending += delta
+        if (!timer) timer = setTimeout(flush, STREAM_DELTA_FLUSH_MS)
+      })
+    } finally {
+      if (timer) clearTimeout(timer)
+      flush()
+    }
+  })
+
   ipcMain.handle("quit-app", () => {
     app.quit()
   })
@@ -2032,8 +2146,28 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   )
 
+  ipcMain.handle("set-window-collapsed", async (_event, collapsed: unknown) =>
+    appState.setWindowCollapsed(Boolean(collapsed))
+  )
+
   ipcMain.handle("center-and-show-window", async () => {
     appState.centerAndShowWindow()
+  })
+
+  // Groq quota (from x-ratelimit-* headers): pull on demand, pushed to every window on change.
+  ipcMain.handle("llm:get-rate-limits", async () => getGroqRateLimits())
+  groqRateLimitEvents.removeAllListeners("update")
+  groqRateLimitEvents.on("update", (snapshots: GroqRateLimitSnapshot[]) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send("llm:rate-limits", snapshots)
+    }
+  })
+
+  llmFallbackEvents.removeAllListeners("fallback")
+  llmFallbackEvents.on("fallback", (payload: { from: string; to: string }) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send("llm:model-fallback", payload)
+    }
   })
 
   // LLM Model Management Handlers
@@ -2048,6 +2182,24 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (error: any) {
       console.error("Error getting current LLM config:", error);
       throw error;
+    }
+  });
+
+  ipcMain.handle("llm-get-model-options", async () => {
+    const llmHelper = appState.processingHelper.getLLMHelper();
+    return {
+      provider: llmHelper.getCurrentProvider(),
+      model: llmHelper.getCurrentModel(),
+      options: llmHelper.getModelOptions()
+    };
+  });
+
+  ipcMain.handle("llm-set-model", async (_, provider: LlmProvider, model: string) => {
+    try {
+      appState.processingHelper.getLLMHelper().setActiveModel(provider, model);
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error?.message || "Failed to switch model" };
     }
   });
 

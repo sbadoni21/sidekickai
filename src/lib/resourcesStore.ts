@@ -61,8 +61,23 @@ const safeParse = <T>(value: string | null, fallback: T): T => {
   }
 }
 
+// loadResources runs on every detected question. Parsing + normalizing a large resource
+// blob each time blocks the UI thread, so reuse the last result while the stored string
+// is unchanged. saveResources writes a new string, which naturally invalidates this.
+let resourcesCache: { key: string; raw: string | null; value: UserResources } | null = null
+
 export const loadResources = (userId: string): UserResources => {
-  const raw = localStorage.getItem(`${RESOURCES_PREFIX}${userId}`)
+  const key = `${RESOURCES_PREFIX}${userId}`
+  const raw = localStorage.getItem(key)
+  if (resourcesCache && resourcesCache.key === key && resourcesCache.raw === raw) {
+    return resourcesCache.value
+  }
+  const value = parseResources(raw)
+  resourcesCache = { key, raw, value }
+  return value
+}
+
+const parseResources = (raw: string | null): UserResources => {
   const stored = safeParse<Partial<UserResources>>(raw, emptyResources)
 
   const now = Date.now()

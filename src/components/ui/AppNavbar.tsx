@@ -1,5 +1,5 @@
 import React from "react"
-import { LayoutDashboard, LogOut, Shield, Sparkles, BriefcaseBusiness, FolderKanban } from "lucide-react"
+import { LayoutDashboard, LogOut, Minus, Shield, Sparkles, BriefcaseBusiness, FolderKanban } from "lucide-react"
 import { StoredUser } from "../../lib/authStore"
 
 type AppView = "dashboard" | "queue" | "solutions" | "workspace" | "debug"
@@ -15,6 +15,8 @@ interface AppNavbarProps {
   onNavigate: (target: AppNavbarTarget) => void
   onToggleIncognito: () => void
   onLogout: () => void
+  /** Collapse the window to a small dot in the screen corner. */
+  onMinimize?: () => void
 }
 
 const buildUserInitials = (user: StoredUser): string => {
@@ -35,7 +37,8 @@ const AppNavbar: React.FC<AppNavbarProps> = ({
   isIncognitoBusy = false,
   onNavigate,
   onToggleIncognito,
-  onLogout
+  onLogout,
+  onMinimize
 }) => {
   const activeTarget: AppNavbarTarget =
     currentView === "queue" ? (queueMode === "meeting" ? "meeting" : "assistant") : currentView === "workspace" ? "workspace" : "dashboard"
@@ -97,7 +100,7 @@ const AppNavbar: React.FC<AppNavbarProps> = ({
             data-enabled={isIncognitoMode ? "true" : "false"}
             onClick={onToggleIncognito}
             disabled={isIncognitoBusy}
-            title="Toggle stealth mode (always-on-top + screenshot protection)"
+            aria-label="Toggle stealth mode (always-on-top + screenshot protection)"
           >
             <span className="app-incognito-track">
               <span className="app-incognito-thumb" />
@@ -112,6 +115,18 @@ const AppNavbar: React.FC<AppNavbarProps> = ({
             <LogOut className="h-3.5 w-3.5" />
             Logout
           </button>
+
+          {onMinimize && (
+            <button
+              type="button"
+              className="app-minimize-btn"
+              onClick={onMinimize}
+              aria-label="Minimize to a dot"
+              title="Minimize to a dot"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </header>

@@ -25,6 +25,8 @@ interface FastDraftArgs {
   candidateName: string
   selectedFolderLabels: string[]
   resourceContext: string
+  /** The candidate's working stack and project (see stackProfile.ts). Empty when off. */
+  stackContext?: string
   problemMemory?: ProblemMemory | null
   invokeLlm: (prompt: string) => Promise<string>
 }
@@ -34,6 +36,8 @@ interface RefineAnswerArgs {
   draftAnswer: string
   suggestion: string
   resourceContext: string
+  /** The candidate's working stack and project (see stackProfile.ts). Empty when off. */
+  stackContext?: string
   problemMemory?: ProblemMemory | null
   invokeLlm: (prompt: string) => Promise<string>
 }
@@ -149,12 +153,10 @@ const resolveFramework = (
 ): string | undefined => {
   if (resolveRole(candidate) === "product_manager") return undefined
 
+  // The caller resolves explicit-in-question > stack profile > memory into frameworkHint.
+  // Do not scan the conversation here: old context made the previous answer's stack stick.
   return normalizeFrameworkLabel(
-    candidate.frameworkHint ||
-      problemMemory?.preferredFramework ||
-      inferFrameworkFromText(
-        `${candidate.question}\n${candidate.contextWindow}\n${buildProblemMemoryContext(problemMemory || null)}`
-      )
+    candidate.frameworkHint || inferFrameworkFromText(candidate.question) || problemMemory?.preferredFramework
   )
 }
 
@@ -164,12 +166,11 @@ const resolveLanguage = (
 ): string | undefined => {
   if (resolveRole(candidate) === "product_manager") return undefined
 
+  // Same precedence as resolveFramework; see the comment there.
   return normalizeLanguageLabel(
     candidate.languageHint ||
+      inferLanguageFromText(candidate.question) ||
       problemMemory?.preferredLanguage ||
-      inferLanguageFromText(
-        `${candidate.question}\n${candidate.contextWindow}\n${buildProblemMemoryContext(problemMemory || null)}`
-      ) ||
       inferDefaultLanguageForFramework(resolveFramework(candidate, problemMemory))
   )
 }
@@ -220,10 +221,15 @@ const buildStackLabel = (preferredLanguage?: string, preferredFramework?: string
   return framework || language || "relevant"
 }
 
+// Markup fences (Vue/Svelte answers are asked for ```html) say nothing about the script language.
+const MARKUP_FENCE_REGEX = /^(html|xml|vue|svelte|astro)$/i
+
 const detectAnswerLanguage = (answer: string): string | undefined => {
   const parsed = parseLLMResponse(answer)
   if (parsed.type === "code" || parsed.type === "structured") {
-    return normalizeLanguageLabel(parsed.language || inferLanguageFromText(parsed.content))
+    const fenceLanguage =
+      parsed.language && !MARKUP_FENCE_REGEX.test(parsed.language) ? parsed.language : undefined
+    return normalizeLanguageLabel(fenceLanguage || inferLanguageFromText(parsed.content))
   }
 
   const explicitMention = normalizeLanguageLabel(inferLanguageFromText(answer))
@@ -253,7 +259,10 @@ const detectAnswerLanguage = (answer: string): string | undefined => {
 const detectAnswerFramework = (answer: string): string | undefined => {
   const parsed = parseLLMResponse(answer)
   const content = parsed.type === "code" || parsed.type === "structured" ? parsed.content : answer
-  const explicitFramework = normalizeFrameworkLabel(inferFrameworkFromText(`${answer}\n${content}`))
+  // When there is code, judge the framework by the code only: the text after it may say
+  // "in Spring Boot this would be a @Service", which must not count as using Spring.
+  const hasCode = parsed.type === "code" || parsed.type === "structured"
+  const explicitFramework = normalizeFrameworkLabel(inferFrameworkFromText(hasCode ? content : answer))
   if (explicitFramework) return explicitFramework
 
   if (/from\s+["']react-native["']|StyleSheet\.create|TextInput|TouchableOpacity/.test(content)) {
@@ -474,7 +483,62 @@ const buildResponseContract = (
     return "Return a concise interview-ready spoken answer under 140 words."
   }
 
+  if (intent === "clarify" || intent === "theory") {
+    return [
+      "Return a concise spoken explanation under 120 words, with no code block:",
+      "- one-sentence definition first",
+      "- then 2-4 short bullets: how it works, why it is used, one practical note"
+    ].join("\n")
+  }
+
   return "Return a concise interview-ready answer under 120 words."
+}
+
+/**
+ * The candidate pastes answers straight into an online compiler (CodeChef, OnlineGDB,
+ * HackerRank, Programiz) during the interview, so code must run there unchanged. Framework
+ * material (Spring @Service, DI, JPA, REST controllers) belongs in the text, not the code.
+ */
+const RUNNABLE_CODE_RULES = [
+  "CODE MUST RUN AS-IS when pasted into an online compiler (CodeChef, OnlineGDB, HackerRank): ONE file, standard library only.",
+  "Never put framework or setup-dependent code in the code block: no Spring, @Service, @Component, @Autowired, @RestController, Lombok, JPA, databases, HTTP servers, build files or external packages, even if the candidate's stack uses them.",
+  "Include an entry point that builds the scenario from the question with hard-coded sample data and prints the expected output.",
+  "If framework or production details matter (e.g. 'in Spring Boot this would be a @Service fed by a health check'), say so in 1-3 short lines of TEXT after the code, never in the code."
+]
+
+// Online compilers save Java as Main.java, and javac rejects a public class with another name
+// ("class RoutingService is public, should be declared in a file named RoutingService.java").
+const JAVA_MAIN_RULES = [
+  "Java: the only public class must be named exactly `Main`. Make other classes and enums nested `static` classes inside Main (or non-public top-level classes).",
+  "Java: include `public static void main(String[] args)` in Main. Keep it compatible with Java 8: no records, `var`, switch expressions, `Map.of` or `List.of` (use HashMap/Arrays.asList).",
+]
+
+const PYTHON_MAIN_RULES = ["Python: end with an `if __name__ == \"__main__\":` block that runs the example and prints the result."]
+
+const JS_MAIN_RULES = [
+  "JavaScript/TypeScript: plain Node.js with no imports or npm packages; call the function at the bottom and console.log the result."
+]
+
+const buildRunnableCodeRules = (preferredLanguage?: string, preferredFramework?: string): string[] => {
+  const framework = normalizeFrameworkLabel(preferredFramework)
+  if (framework) {
+    // Only reached when the question itself named the framework.
+    return [
+      `The question explicitly asks for ${framework}: use it, but keep everything in ONE self-contained file with no other libraries.`,
+      "Put any setup, configuration or wiring notes in short text after the code."
+    ]
+  }
+
+  const language = normalizeLanguageLabel(preferredLanguage)
+  const languageRules =
+    language === "Java"
+      ? JAVA_MAIN_RULES
+      : language === "Python"
+        ? PYTHON_MAIN_RULES
+        : language === "JavaScript" || language === "TypeScript"
+          ? JS_MAIN_RULES
+          : []
+  return [...RUNNABLE_CODE_RULES, ...languageRules]
 }
 
 const buildIntentRules = (
@@ -517,7 +581,8 @@ const buildIntentRules = (
         ? `Use only ${preferredFramework}. Any other framework is incorrect for this answer.`
         : "Use the framework implied by context if one is requested.",
       "Keep explanation secondary to the code.",
-      "Include actual runnable or interview-usable code."
+      "Include actual runnable or interview-usable code.",
+      ...buildRunnableCodeRules(preferredLanguage, preferredFramework)
     ]
   }
 
@@ -530,7 +595,8 @@ const buildIntentRules = (
       preferredFramework
         ? `Keep the solution in ${preferredFramework}. Do not switch frameworks.`
         : "Keep the same framework if one is already implied.",
-      "Do not drift into generic theory."
+      "Do not drift into generic theory.",
+      ...buildRunnableCodeRules(preferredLanguage, preferredFramework)
     ]
   }
 
@@ -543,7 +609,8 @@ const buildIntentRules = (
       preferredFramework
         ? `Keep the optimized code in ${preferredFramework}.`
         : "If a framework is implied, keep using it.",
-      "Keep it practical for live interview delivery."
+      "Keep it practical for live interview delivery.",
+      ...buildRunnableCodeRules(preferredLanguage, preferredFramework)
     ]
   }
 
@@ -568,9 +635,19 @@ const buildIntentRules = (
     ]
   }
 
+  if (intent === "clarify" || intent === "theory") {
+    return [
+      "This is a concept question. Explain it in words the candidate can say out loud.",
+      "Do NOT include code; the user has a separate Code button if they want it.",
+      "Prefer plain language over jargon; name one real-world use."
+    ]
+  }
+
   return [
     "Be concise and practical.",
-    "If technical, include one caveat and one edge case."
+    "Only include code if the question explicitly asks for it.",
+    "If technical, include one caveat and one edge case.",
+    ...buildRunnableCodeRules(preferredLanguage, preferredFramework).map(rule => `If you include code: ${rule}`)
   ]
 }
 
@@ -949,8 +1026,40 @@ export const parseAnswerEnvelope = (
   }
 }
 
+/**
+ * Pulls the (possibly unfinished) value of the top-level "answer" string out of a JSON
+ * envelope that is still streaming in, decoding escapes as it goes. Returns "" until the
+ * key appears. Lets the UI show the answer text while the rest of the JSON is generated.
+ */
+export const extractStreamingAnswer = (raw: string): string => {
+  const keyMatch = /"answer"\s*:\s*"/.exec(raw)
+  if (!keyMatch) return ""
+  let out = ""
+  for (let i = keyMatch.index + keyMatch[0].length; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (ch === '"') break
+    if (ch !== "\\") {
+      out += ch
+      continue
+    }
+    const next = raw[i + 1]
+    if (next === undefined) break // escape split across chunks; wait for more
+    i += 1
+    if (next === "n") out += "\n"
+    else if (next === "t") out += "\t"
+    else if (next === "r") continue
+    else if (next === "u") {
+      const hex = raw.slice(i + 1, i + 5)
+      if (hex.length < 4) break
+      out += String.fromCharCode(parseInt(hex, 16))
+      i += 4
+    } else out += next // \" \\ \/ and anything else
+  }
+  return out
+}
+
 export const generateFastDraftAnswer = async (args: FastDraftArgs): Promise<ParsedAnswerEnvelope> => {
-  const { candidate, candidateName, selectedFolderLabels, resourceContext, problemMemory, invokeLlm } = args
+  const { candidate, candidateName, selectedFolderLabels, resourceContext, stackContext, problemMemory, invokeLlm } = args
   const role = resolveRole(candidate)
   const intent = resolveIntent(candidate)
   const preferredFramework = resolveFramework(candidate, problemMemory)
@@ -975,6 +1084,7 @@ ${buildProblemMemoryContext(problemMemory || null) || "None"}
 
 Knowledge context:
 ${resourceContext || "No external resources."}
+${role === "product_manager" || !stackContext ? "" : `\n${stackContext}\n`}
 
 ${role === "product_manager"
   ? `PM answer style:
@@ -1046,7 +1156,7 @@ ${buildIntentRules(role, intent, preferredLanguage, preferredFramework)
 }
 
 export const generateRefinedAnswer = async (args: RefineAnswerArgs): Promise<string> => {
-  const { candidate, draftAnswer, suggestion, resourceContext, problemMemory, invokeLlm } = args
+  const { candidate, draftAnswer, suggestion, resourceContext, stackContext, problemMemory, invokeLlm } = args
   const role = resolveRole(candidate)
   const intent = resolveIntent(candidate)
   const preferredFramework = resolveFramework(candidate, problemMemory)
@@ -1075,6 +1185,7 @@ ${buildProblemMemoryContext(problemMemory || null) || "None"}
 
 Knowledge context:
 ${resourceContext || "No external resources."}
+${role === "product_manager" || !stackContext ? "" : `\n${stackContext}\n`}
 
 ${role === "product_manager"
   ? `PM answer style:

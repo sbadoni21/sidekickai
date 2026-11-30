@@ -87,6 +87,7 @@ const isStreamWritable = (stream: any): boolean => {
 };
 
 const deactivateSource = (source: MeetingAudioSource, reason: string) => {
+  clearRotation(source);
   const stream = recognizeStreams[source];
   if (stream) {
     try {
@@ -112,10 +113,42 @@ const normalizeSources = (sources?: MeetingAudioSource[]): MeetingAudioSource[] 
   return deduped.length > 0 ? deduped : DEFAULT_SOURCES;
 };
 
+// Google closes a streaming session after ~305 s of audio. Rotating a bit earlier
+// avoids the error -> backoff -> reconnect gap where speech is lost.
+const STREAM_ROTATE_MS = 270_000;
+const rotateTimers: Partial<Record<MeetingAudioSource, NodeJS.Timeout>> = {};
+const DEBUG_STT = process.env.STT_DEBUG === '1';
+
+const clearRotation = (source: MeetingAudioSource) => {
+  const timer = rotateTimers[source];
+  if (timer) clearTimeout(timer);
+  delete rotateTimers[source];
+};
+
+const scheduleRotation = (source: MeetingAudioSource) => {
+  clearRotation(source);
+  rotateTimers[source] = setTimeout(() => {
+    delete rotateTimers[source];
+    if (!activeSources.has(source)) return;
+    const previous = recognizeStreams[source];
+    const fresh = createRecognitionStream(source);
+    if (!fresh) return; // keep the old stream; the regular error path will handle it
+    recognizeStreams[source] = fresh;
+    scheduleRotation(source);
+    // The old stream keeps delivering results for audio already sent, then ends.
+    // Its end/error handlers ignore it because it is no longer the current stream.
+    try {
+      previous?.end();
+    } catch {
+      // already closed
+    }
+    if (DEBUG_STT) console.log(`[streamingSTT] Rotated stream (${source})`);
+  }, STREAM_ROTATE_MS);
+};
+
 const createRecognitionStream = (source: MeetingAudioSource) => {
   try {
-    return client
-    .streamingRecognize({
+    const stream = client.streamingRecognize({
       config: {
         encoding: 'LINEAR16',
         sampleRateHertz: 16000,
@@ -123,28 +156,34 @@ const createRecognitionStream = (source: MeetingAudioSource) => {
         enableAutomaticPunctuation: true,
       },
       interimResults: true,
-    })
-    .on('data', (data: any) => {
+    });
+    const isCurrent = () => recognizeStreams[source] === stream;
+
+    stream.on('data', (data: any) => {
       const res = data.results?.[0];
       const text = res?.alternatives?.[0]?.transcript?.trim();
       if (!res || !text) return;
 
       const payload: LiveTranscriptPayload = { text, source };
       if (res.isFinal) {
-        console.log(`[FINAL:${source}]`, text);
+        if (DEBUG_STT) console.log(`[FINAL:${source}]`, text);
         streamOptions.onFinalTranscript?.(payload);
         if (currentWindow && !currentWindow.isDestroyed()) {
           currentWindow.webContents.send('meeting:transcript', payload);
         }
       } else {
-        console.log(`[PARTIAL:${source}]`, text);
+        // A retiring stream's partials would fight with the new stream's; drop them.
+        if (!isCurrent()) return;
+        if (DEBUG_STT) console.log(`[PARTIAL:${source}]`, text);
         streamOptions.onPartialTranscript?.(payload);
         if (currentWindow && !currentWindow.isDestroyed()) {
           currentWindow.webContents.send('meeting:partial', payload);
         }
       }
-    })
-    .on('error', (error: any) => {
+    });
+
+    stream.on('error', (error: any) => {
+      if (!isCurrent()) return; // a rotated-out stream failing is harmless
       console.error(`Streaming STT error (${source}):`, error);
       const message = error?.message || 'Unknown streaming STT error';
       deactivateSource(source, message);
@@ -155,11 +194,15 @@ const createRecognitionStream = (source: MeetingAudioSource) => {
           message,
         });
       }
-    })
-    .on('end', () => {
+    });
+
+    stream.on('end', () => {
+      if (!isCurrent()) return;
       console.log(`Streaming STT ended (${source})`);
       deactivateSource(source, 'stream ended');
     });
+
+    return stream;
   } catch (error) {
     const message =
       error instanceof Error ? error.message : String(error || 'Unknown stream init error');
@@ -197,6 +240,7 @@ export function startStreamingSTT(
     const stream = createRecognitionStream(source);
     if (stream) {
       recognizeStreams[source] = stream;
+      scheduleRotation(source);
     } else {
       activeSources.delete(source);
     }
@@ -207,6 +251,7 @@ export function startStreamingSTT(
 
 export function stopStreamingSTT() {
   Object.entries(recognizeStreams).forEach(([source, stream]) => {
+    clearRotation(source as MeetingAudioSource);
     if (!stream) return;
     console.log(`Stopping streaming STT (${source})...`);
     try {

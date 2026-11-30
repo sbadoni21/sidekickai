@@ -16,6 +16,8 @@ interface StreamingSTTOptions {
   onFinalTranscript?: (payload: LiveTranscriptPayload) => void;
   onPartialTranscript?: (payload: LiveTranscriptPayload) => void;
   onError?: (payload: { source: MeetingAudioSource; message: string }) => void;
+  /** ElevenLabs confirmed the session (session_started); the connection really works. */
+  onReady?: (source: MeetingAudioSource) => void;
 }
 
 const DEFAULT_SOURCES: MeetingAudioSource[] = ["user"];
@@ -85,6 +87,11 @@ const handleSocketMessage = (source: MeetingAudioSource, rawData: unknown) => {
   const messageType = parsed?.message_type || parsed?.type;
   if (!messageType) return;
 
+  if (messageType === "session_started") {
+    streamOptions.onReady?.(source);
+    return;
+  }
+
   if (messageType === "partial_transcript") {
     const text = extractText(parsed);
     if (!text) return;
@@ -107,13 +114,16 @@ const handleSocketMessage = (source: MeetingAudioSource, rawData: unknown) => {
     return;
   }
 
-  if (messageType === "error") {
-    const message =
-      parsed?.error?.message ||
-      parsed?.message ||
-      "Unknown ElevenLabs realtime STT error";
-    emitError(source, message);
-  }
+  // Anything else is a problem report. ElevenLabs uses many types besides "error"
+  // (quota_exceeded, input_error, insufficient_audio_activity, rate_limited, ...), and closes
+  // the session right after; these used to be dropped silently, hiding why it closed.
+  const detail =
+    (typeof parsed?.error === "string" ? parsed.error : parsed?.error?.message) ||
+    parsed?.message ||
+    JSON.stringify(parsed).slice(0, 300);
+  const message = messageType === "error" ? detail : `${messageType}: ${detail}`;
+  console.warn(`ElevenLabs STT ${source}: ${message}`);
+  emitError(source, message);
 };
 
 const flushPendingChunks = (source: MeetingAudioSource) => {
@@ -174,24 +184,48 @@ const createSourceSocket = (source: MeetingAudioSource): WsSocket | null => {
       "xi-api-key": apiKey,
     },
   });
+  const openedAt = Date.now();
+  const age = () => `${((Date.now() - openedAt) / 1000).toFixed(1)}s`;
+
+  // A refused handshake (bad key, no credit) arrives as an HTTP response, not a close code.
+  ws.on("unexpected-response", (_request: unknown, response: any) => {
+    let body = "";
+    response.on("data", (chunk: Buffer) => (body += chunk.toString()));
+    response.on("end", () => {
+      if (!isCurrent()) return;
+      const message = `ElevenLabs refused the connection (HTTP ${response.statusCode}): ${body.slice(0, 300)}`;
+      console.warn(`ElevenLabs STT ${source}: ${message}`);
+      emitError(source, message);
+      deactivateSource(source, message);
+    });
+  });
+
+  // A restart replaces sockets[source] while this socket is still closing. Its late events must
+  // not touch the replacement: deactivating it killed the new connection and reported another
+  // error, which triggered another restart, forever.
+  const isCurrent = () => sockets[source] === ws;
 
   ws.on("open", () => {
+    if (!isCurrent()) return;
     sourceReady[source] = true;
     flushPendingChunks(source);
   });
 
   ws.on("message", (data: unknown) => {
+    if (!isCurrent()) return;
     handleSocketMessage(source, data);
   });
 
   ws.on("error", (error: unknown) => {
+    if (!isCurrent()) return;
     const message = error instanceof Error ? error.message : String(error);
     emitError(source, message);
     deactivateSource(source, `WebSocket error: ${message}`);
   });
 
   ws.on("close", (code: number, reason: Buffer) => {
-    const message = `WebSocket closed (${code}) ${reason ? reason.toString() : ""}`.trim();
+    if (!isCurrent()) return;
+    const message = `WebSocket closed (${code}) after ${age()} ${reason ? reason.toString() : ""}`.trim();
     emitError(source, message);
     deactivateSource(source, message);
   });

@@ -130,14 +130,14 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
 
   if (isLoading) {
     return (
-      <div className="p-4 bg-white/20 backdrop-blur-md rounded-lg border border-white/30">
-        <div className="animate-pulse text-sm text-gray-600">Loading model configuration...</div>
+      <div className="p-4 bg-white/95 rounded-xl border border-slate-200">
+        <div className="motion-safe:animate-pulse text-sm text-gray-600">Loading model configuration...</div>
       </div>
     )
   }
 
   return (
-    <div className="p-4 bg-white/20 backdrop-blur-md rounded-lg border border-white/30 space-y-4">
+    <div className="p-4 bg-white/95 rounded-xl border border-slate-200 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-gray-800">AI Model Selection</h3>
         <div className={`text-xs ${getStatusColor()}`}>{getStatusText()}</div>
@@ -184,7 +184,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
         <button
           onClick={handleProviderSwitch}
           disabled={connectionStatus === "testing"}
-          className="flex-1 px-3 py-2 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-400 text-white text-xs rounded transition-all shadow-md"
+          className="flex-1 px-3 py-2 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-400 text-white text-xs font-semibold rounded-lg transition-colors"
         >
           {connectionStatus === "testing" ? "Switching..." : "Apply Changes"}
         </button>
@@ -192,7 +192,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
         <button
           onClick={testConnection}
           disabled={connectionStatus === "testing"}
-          className="px-3 py-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-400 text-white text-xs rounded transition-all shadow-md"
+          className="px-3 py-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-400 text-white text-xs font-semibold rounded-lg transition-colors"
         >
           Test
         </button>

@@ -1,9 +1,36 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BriefcaseBusiness, MessageSquare, Mic, MicOff, Pause, Play, Terminal, X } from "lucide-react";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
+import LlmQuotaPanel from "../meeting/LlmQuotaPanel";
+import { AnswerCard } from "../meeting/AnswerCard";
+import { RichAnswer } from "../meeting/RichAnswer";
+import { MeetingTimer } from "../meeting/MeetingTimer";
+import { ModelPicker } from "../meeting/ModelPicker";
+import {
+  BriefcaseBusiness,
+  Cpu,
+  CornerDownRight,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Monitor,
+  Pause,
+  Play,
+  Send,
+  SlidersHorizontal,
+  Square,
+  Terminal,
+  X
+} from "lucide-react";
+import { SyntaxHighlighter, dracula } from "../../lib/syntaxHighlighter";
 import { cleanLLMResponse, parseLLMResponse } from "../../utils/lmResponseParser";
 import { getCurrentUser } from "../../lib/authStore";
+import {
+  buildStackContext,
+  getStackLanguage,
+  loadStackProfile,
+  saveStackProfile,
+  type StackProfile
+} from "../../lib/stackProfile";
+import { StackProfileEditor } from "../meeting/StackProfileEditor";
 import {
   DEFAULT_KNOWLEDGE_FOLDER_ID,
   loadResources,
@@ -12,6 +39,7 @@ import {
 } from "../../lib/resourcesStore";
 import {
   estimateAnswerQuality,
+  extractStreamingAnswer,
   generateFastDraftAnswer,
   generateRefinedAnswer
 } from "../../lib/meetingAI/answerEngine";
@@ -26,6 +54,7 @@ import {
   buildProblemMemoryContext,
   buildProblemMemoryPatchFromCandidate,
   buildScreenProblemExtractionPrompt,
+  inferDefaultLanguageForFramework,
   inferFrameworkFromText,
   inferMeetingIntent,
   inferLanguageFromText,
@@ -120,6 +149,8 @@ interface AnswerSuggestion {
   question: string;
   role?: MeetingRole;
   response?: string;
+  /** Answer text decoded from the draft while it is still streaming in. */
+  streamingText?: string;
   status: "pending" | "ready" | "error";
   stage?: "draft" | "refined";
   isRefining?: boolean;
@@ -144,9 +175,13 @@ interface AnswerSuggestion {
 
 interface AnswerDeepDive {
   id: string;
+  /** Text sent to the model. */
   prompt: string;
+  /** Short text shown in the thread (quick actions show "Code" instead of the full prompt). */
+  label?: string;
   status: "pending" | "ready" | "error";
   response?: string;
+  streamingText?: string;
   error?: string;
   createdAt: number;
 }
@@ -202,13 +237,85 @@ const DEFAULT_RESOURCE_SCOPE_SELECTION: ResourceScopeSelection = {
   resourceFolderIds: []
 };
 
+const PARTIAL_RENDER_INTERVAL_MS = 120;
+const DEBUG_LOGS = import.meta.env.VITE_DEBUG_LOGS === "1";
 const RESOURCE_SCOPE_KEY_PREFIX = "cluely_meeting_resource_scope_v1_";
 const MEETING_ROLE_KEY_PREFIX = "cluely_meeting_role_v1_";
 
 type MeetingSttProviderChoice = "auto" | "elevenlabs" | "google" | "groq" | "puter";
 type AnswerCaptureMode = "auto" | "manual";
+/** Developer-mode override for what kind of answer to produce. "auto" keeps intent detection. */
+type AnswerStyle = "auto" | "explain" | "code";
+
+const ANSWER_STYLE_INTENT: Record<Exclude<AnswerStyle, "auto">, CodingIntent> = {
+  explain: "clarify",
+  code: "write_code"
+};
+
+interface QuickAction {
+  label: string;
+  prompt: string;
+}
+
+const DEVELOPER_QUICK_ACTIONS: QuickAction[] = [
+  {
+    label: "Code",
+    prompt:
+      "Show the code for this. One fenced code block in the language already in use, then at most 2 short lines: approach and time/space complexity."
+  },
+  {
+    label: "Explain",
+    prompt: "Explain this more simply, the way I would say it out loud in an interview. No code."
+  },
+  { label: "Shorter", prompt: "Give me a 2-sentence version I can say out loud. No code." },
+  { label: "Example", prompt: "Give one concrete real-world example of this." },
+  { label: "Edge cases", prompt: "List the key edge cases and pitfalls, one line each." },
+  { label: "Complexity", prompt: "Give the time and space complexity with a one-line justification each." }
+];
+
+const PM_QUICK_ACTIONS: QuickAction[] = [
+  { label: "Shorter", prompt: "Give me a 2-sentence version I can say out loud." },
+  { label: "STAR", prompt: "Restructure this as a crisp first-person STAR story with a measurable result." },
+  { label: "Metric", prompt: "Add the success metric I would track and why." },
+  { label: "Example", prompt: "Give one concrete product example." },
+  { label: "Tradeoffs", prompt: "Call out the main tradeoff and the key risk." }
+];
+
+const MAX_THREAD_TURNS = 10;
+
+// Short requests that only change the language of the previous code, e.g. "in java",
+// "do it in python", "can you write this in c++?", "same in go", "convert to kotlin".
+const LANGUAGE_SWITCH_REGEX =
+  /^(?:(?:can you|could you|please|now|ok(?:ay)?|and)\s+)*(?:(?:do|write|give|show|convert|rewrite|redo|implement|code)(?:\s+(?:it|this|that|the same|me|the code|this code))*(?:\s+again)?\s+|same\s+)?(?:in|into|to|using|with)\s+([a-z0-9+#.\s]{1,24}?)(?:\s+(?:please|instead|language))*\s*[?.!]*$/i;
+
+const isLanguageSwitchRequest = (text: string): boolean => {
+  const match = text.trim().match(LANGUAGE_SWITCH_REGEX);
+  if (!match) return false;
+  // Prefix "in " so the Go pattern (which needs "in go") matches too.
+  return Boolean(inferLanguageFromText(`in ${match[1]}`) || inferFrameworkFromText(match[1]));
+};
 
 const STT_PROVIDER_KEY_PREFIX = "cluely_meeting_stt_provider_v1_";
+const LLM_MODEL_KEY_PREFIX = "cluely_meeting_llm_model_v1_";
+
+type LlmModelOption = Awaited<ReturnType<Window["electronAPI"]["getLlmModelOptions"]>>["options"][number];
+/** Select value for a model option: "provider|model". */
+const llmOptionKey = (option: Pick<LlmModelOption, "provider" | "model">) =>
+  `${option.provider}|${option.model}`;
+
+const isRateLimitMessage = (message?: string) =>
+  /rate limit|rate_limit|tokens per minute|requests per minute/i.test(message || "");
+
+/** Drops Electron's "Error invoking remote method '…': Error:" wrapper from IPC errors. */
+const cleanLlmErrorMessage = (error: any): string => {
+  const raw = String(error?.message || "Failed to generate answer.");
+  const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "").trim();
+  if (isRateLimitMessage(cleaned) && /Need more tokens\?|Upgrade to Dev Tier/i.test(cleaned)) {
+    // Groq's message ends with an upgrade pitch; keep only the useful first sentence.
+    return cleaned.split(/\.\s+(?:Please try again|Need more tokens)/)[0] + ".";
+  }
+  return cleaned || "Failed to generate answer.";
+};
 const CONTEXTUAL_CODE_REQUEST_REGEX =
   /^(give( me)?|show( me)?|write|send|provide|create)?\s*(a\s*)?(short\s+)?(code|example|sample|snippet|implementation|solution)\b/i;
 const CONTEXTUAL_EXPLANATION_REGEX =
@@ -291,8 +398,30 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
   const [meetingTitle, setMeetingTitle] = useState("");
   const [showTitleInput, setShowTitleInput] = useState(true);
   const [liveTranscript, setLiveTranscript] = useState<LiveTranscriptPayload | null>(null);
-  const [partialTranscript, setPartialTranscript] = useState<LiveTranscriptPayload | null>(null);
-  const [duration, setDuration] = useState(0);
+  const [partialTranscript, setPartialTranscriptState] = useState<LiveTranscriptPayload | null>(null);
+  // STT can emit several partials per second; each one used to re-render this whole
+  // component tree. Coalesce them to at most one render per PARTIAL_RENDER_INTERVAL_MS.
+  // Clearing (null) is applied immediately and cancels any pending update.
+  const pendingPartialRef = useRef<LiveTranscriptPayload | null>(null);
+  const partialTimerRef = useRef<number | null>(null);
+  const setPartialTranscript = (value: LiveTranscriptPayload | null) => {
+    if (value === null) {
+      pendingPartialRef.current = null;
+      if (partialTimerRef.current !== null) {
+        window.clearTimeout(partialTimerRef.current);
+        partialTimerRef.current = null;
+      }
+      setPartialTranscriptState(null);
+      return;
+    }
+    pendingPartialRef.current = value;
+    if (partialTimerRef.current !== null) return;
+    partialTimerRef.current = window.setTimeout(() => {
+      partialTimerRef.current = null;
+      setPartialTranscriptState(pendingPartialRef.current);
+    }, PARTIAL_RENDER_INTERVAL_MS);
+  };
+  const [meetingStartedAt, setMeetingStartedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showDebug, setShowDebug] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -315,6 +444,9 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
       return "auto";
     }
   });
+  const [llmModelOptions, setLlmModelOptions] = useState<LlmModelOption[]>([]);
+  const [selectedLlmKey, setSelectedLlmKey] = useState("");
+  const [llmSwitchError, setLlmSwitchError] = useState("");
   const [meetingRole, setMeetingRole] = useState<MeetingRole>(() => {
     try {
       const user = getCurrentUser();
@@ -326,11 +458,37 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
     }
   });
   const [answerCaptureMode, setAnswerCaptureMode] = useState<AnswerCaptureMode>("auto");
+  const [answerStyle, setAnswerStyleState] = useState<AnswerStyle>("auto");
+  const answerStyleRef = useRef<AnswerStyle>("auto");
+  const setAnswerStyle = (style: AnswerStyle) => {
+    answerStyleRef.current = style;
+    setAnswerStyleState(style);
+  };
+  // When set, typed and recorded input goes to this answer's follow-up thread instead of
+  // starting a new question. Read through the ref in timer callbacks (mic finalize).
+  const [followUpTargetId, setFollowUpTargetIdState] = useState<string | null>(null);
+  const followUpTargetRef = useRef<string | null>(null);
+  const setFollowUpTargetId = (id: string | null) => {
+    followUpTargetRef.current = id;
+    setFollowUpTargetIdState(id);
+  };
+  const [showDetails, setShowDetails] = useState(false);
+  // The candidate's default stack + citable project. Read through the ref inside answer
+  // generation, which can run from listeners holding an older render's closure.
+  const [stackProfile, setStackProfileState] = useState<StackProfile>(() => loadStackProfile(getCurrentUser()?.id));
+  const stackProfileRef = useRef<StackProfile>(stackProfile);
+  const setStackProfile = (next: StackProfile) => {
+    stackProfileRef.current = next;
+    setStackProfileState(next);
+    saveStackProfile(getCurrentUser()?.id, next);
+  };
+  const getStackContext = () => (meetingRole === "product_manager" ? "" : buildStackContext(stackProfileRef.current));
+  const askInputRef = useRef<HTMLInputElement>(null);
   const [cpuMode, setCpuMode] = useState<CpuMode>("balanced");
   const [chunkRateMs, setChunkRateMs] = useState<number>(1800);
   const [maxChunkQueue, setMaxChunkQueue] = useState<number>(8);
   const [answerThrottleMs, setAnswerThrottleMs] = useState<number>(1200);
-  const [modelThrottleMs, setModelThrottleMs] = useState<number>(800);
+  const [modelThrottleMs, setModelThrottleMs] = useState<number>(250);
   const [cloudOffload] = useState<boolean>(true);
   const [isManualQuestionRecording, setIsManualQuestionRecording] = useState(false);
   const [isManualQuestionProcessing, setIsManualQuestionProcessing] = useState(false);
@@ -345,6 +503,8 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
   const answerInFlightRef = useRef(false);
   const pendingAnswerRef = useRef<QuestionCandidate | null>(null);
   const lastAnsweredRef = useRef<string | null>(null);
+  /** Original question for each failed answer card, so "Retry with …" can re-send it. */
+  const failedAnswerCandidatesRef = useRef(new Map<string, QuestionCandidate>());
   const pendingDetectionRef = useRef<QuestionCandidate | null>(null);
   const analyticsSyncTimerRef = useRef<NodeJS.Timeout | null>(null);
   const answerLastStartedAtRef = useRef(0);
@@ -353,9 +513,9 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
   const lastQuestionSignatureRef = useRef<string | null>(null);
   const lastQuestionTimestampRef = useRef(0);
   const hasInterviewerAudioRef = useRef(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunkRecordersRef = useRef<Partial<Record<MeetingAudioSource, MediaRecorder>>>({});
   const chunkTranscriptionInFlightRef = useRef(false);
-  const chunkQueueRef = useRef<Blob[]>([]);
+  const chunkQueueRef = useRef<{ blob: Blob; source: MeetingAudioSource }[]>([]);
   const droppedLocalChunksRef = useRef(0);
   const modelLastCallAtRef = useRef(0);
   const cloudOffloadAttemptedRef = useRef(false);
@@ -392,7 +552,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
       chunkRateMs: 1800,
       maxChunkQueue: 8,
       answerThrottleMs: 1200,
-      modelThrottleMs: 800,
+      modelThrottleMs: 250,
       cloudOffload: false
     },
     performance: {
@@ -407,7 +567,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
   const addLog = (level: LogEntry["level"], message: string) => {
     const log: LogEntry = { timestamp: Date.now(), level, message };
     setLogs((prev) => [...prev.slice(-80), log]);
-    console.log(`[${level.toUpperCase()}]`, message);
+    if (DEBUG_LOGS || level === "error") console.log(`[${level.toUpperCase()}]`, message);
   };
 
   const updateManualQuestionPreview = (value: string) => {
@@ -633,7 +793,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
         chunkRateMs: 1200,
         maxChunkQueue: 14,
         answerThrottleMs: 700,
-        modelThrottleMs: 400,
+        modelThrottleMs: 0,
         cloudOffload
       };
     }
@@ -642,7 +802,9 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
       chunkRateMs: 1800,
       maxChunkQueue: 8,
       answerThrottleMs: 1200,
-      modelThrottleMs: 800,
+      // LLMHelper already backs off on HTTP 429 using Groq's retry-after hint, so a
+      // fixed pre-call wait mostly adds latency between classify -> draft.
+      modelThrottleMs: 250,
       cloudOffload
     };
   };
@@ -837,6 +999,13 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
     setModelThrottleMs(controls.modelThrottleMs);
   }, [cpuMode]);
 
+  // Drop the follow-up target once its answer is gone (context cleared, or trimmed off the list).
+  useEffect(() => {
+    if (followUpTargetId && !answers.some((item) => item.id === followUpTargetId)) {
+      setFollowUpTargetId(null);
+    }
+  }, [answers, followUpTargetId]);
+
   useEffect(() => {
     answerCaptureModeRef.current = answerCaptureMode;
     setLiveTranscript(null);
@@ -986,29 +1155,39 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
     };
   };
 
-  const resolveCandidateLanguage = (candidate: QuestionCandidate): string | undefined =>
-    meetingRole === "product_manager"
-      ? undefined
-      :
-    normalizeLanguageLabel(
-      candidate.languageHint ||
-        problemMemoryRef.current?.preferredLanguage ||
-        inferLanguageFromText(
-          `${candidate.question}\n${candidate.contextWindow}\n${buildProblemMemoryContext(problemMemoryRef.current)}`
-        )
+  // Precedence for code language/framework, simplest first:
+  //   1. named in the question itself ("in python", "with React")
+  //   2. the stack profile's default (e.g. Java + Spring Boot)
+  //   3. what this meeting has been using (problem memory)
+  // The conversation is deliberately NOT scanned: incidental mentions in old context used
+  // to make the previous answer's language stick.
+  const resolveCandidateLanguage = (candidate: QuestionCandidate): string | undefined => {
+    if (meetingRole === "product_manager") return undefined;
+    const explicit = normalizeLanguageLabel(inferLanguageFromText(candidate.question));
+    if (explicit) return explicit;
+    const explicitFramework = inferFrameworkFromText(candidate.question);
+    const fromFramework = explicitFramework ? inferDefaultLanguageForFramework(explicitFramework) : undefined;
+    if (fromFramework) return fromFramework;
+    return normalizeLanguageLabel(
+      getStackLanguage(stackProfileRef.current) || problemMemoryRef.current?.preferredLanguage
     );
+  };
 
-  const resolveCandidateFramework = (candidate: QuestionCandidate): string | undefined =>
-    meetingRole === "product_manager"
-      ? undefined
-      :
-    normalizeFrameworkLabel(
-      candidate.frameworkHint ||
-        problemMemoryRef.current?.preferredFramework ||
-        inferFrameworkFromText(
-          `${candidate.question}\n${candidate.contextWindow}\n${buildProblemMemoryContext(problemMemoryRef.current)}`
-        )
-    );
+  const resolveCandidateFramework = (candidate: QuestionCandidate): string | undefined => {
+    if (meetingRole === "product_manager") return undefined;
+    const explicitFramework = normalizeFrameworkLabel(inferFrameworkFromText(candidate.question));
+    if (explicitFramework) return explicitFramework;
+
+    // The stack profile's framework is deliberately NOT used here: answers must run in an
+    // online compiler, so a framework only shapes the code when the question asks for it.
+    // The stack framework still reaches the prompt as text context (buildStackContext).
+    const fallback = normalizeFrameworkLabel(problemMemoryRef.current?.preferredFramework);
+    // "in python" with a Spring Boot default: drop the framework rather than mixing them.
+    const explicitLanguage = normalizeLanguageLabel(inferLanguageFromText(candidate.question));
+    const fallbackLanguage = inferDefaultLanguageForFramework(fallback);
+    if (explicitLanguage && fallbackLanguage && fallbackLanguage !== explicitLanguage) return undefined;
+    return fallback;
+  };
 
   const syncProblemMemoryFromCandidate = (
     candidate: QuestionCandidate,
@@ -1034,7 +1213,9 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
         resolveCandidateLanguage(candidate) || problemMemoryRef.current?.preferredLanguage || metadata?.language
       ),
       preferredFramework: normalizeFrameworkLabel(
-        resolveCandidateFramework(candidate) || problemMemoryRef.current?.preferredFramework || metadata?.framework
+        // Not metadata.framework: that is read from the answer, and a framework the answer only
+        // mentions in passing must not become the framework for every later question.
+        resolveCandidateFramework(candidate) || problemMemoryRef.current?.preferredFramework
       ),
       currentApproach: metadata?.approach || problemMemoryRef.current?.currentApproach,
       timeComplexity: metadata?.timeComplexity || problemMemoryRef.current?.timeComplexity,
@@ -1073,9 +1254,14 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
           meetingRole
         );
 
+        // Typed questions have no speech-to-text errors to repair, so keep the user's exact
+        // words; the classifier still supplies intent and language hints.
+        const isTyped = candidate.id.startsWith("typed-");
         resolvedCandidate = {
           ...enrichedCandidate,
-          question: modelClassification.normalizedQuestion || enrichedCandidate.question,
+          question: isTyped
+            ? enrichedCandidate.question
+            : modelClassification.normalizedQuestion || enrichedCandidate.question,
           confidence: Math.max(enrichedCandidate.confidence, modelClassification.confidence),
           understanding: modelClassification.understanding,
           intent: modelClassification.intent,
@@ -1151,57 +1337,6 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
     }
   };
 
-  const getDefaultExpansionSuggestions = (): string[] =>
-    meetingRole === "product_manager"
-      ? ["Add more detail", "Give a concrete PM example", "Mention tradeoffs and metrics"]
-      : ["Add more details", "Give a short code example", "Mention pitfalls and edge cases"];
-
-  const getIntentSpecificSuggestions = (intent?: CodingIntent): string[] => {
-    if (meetingRole === "product_manager") {
-      if (intent === "behavioral") {
-        return ["Make it more STAR", "Add the measurable outcome", "Mention stakeholder alignment"];
-      }
-      if (intent === "system_design") {
-        return ["Add prioritization tradeoffs", "Mention success metrics", "Call out risks and dependencies"];
-      }
-      return ["Add user pain point", "Mention one metric", "Add a tradeoff"];
-    }
-
-    if (intent === "write_code" || intent === "debug_code") {
-      return ["Explain the code briefly", "Add test cases", "Show time and space complexity"];
-    }
-    if (intent === "optimize") {
-      return ["Compare old vs new complexity", "Show a shorter optimized version", "Mention tradeoffs"];
-    }
-    if (intent === "complexity") {
-      return ["Explain why that complexity holds", "Give a worst-case example", "Suggest an optimization"];
-    }
-    if (intent === "dry_run") {
-      return ["Dry run another example", "Show the state changes", "List edge cases"];
-    }
-    if (intent === "test_cases") {
-      return ["Add more edge cases", "Give expected outputs", "Mention failure cases"];
-    }
-    return [];
-  };
-
-  const getExpansionSuggestions = (item: AnswerSuggestion): string[] => {
-    const byKey = new Map<string, string>();
-    [
-      ...getDefaultExpansionSuggestions(),
-      ...getIntentSpecificSuggestions(item.responseMetadata?.intent || item.intent),
-      ...(item.followUps || [])
-    ].forEach((entry) => {
-      const normalized = entry.replace(/\s+/g, " ").trim();
-      if (!normalized) return;
-      const key = normalized.toLowerCase();
-      if (!byKey.has(key)) {
-        byKey.set(key, normalized);
-      }
-    });
-    return Array.from(byKey.values()).slice(0, 6);
-  };
-
   const maybeUseCloudOffload = async () => {
     if (!cloudOffload) return;
     if (cloudOffloadAttemptedRef.current) return;
@@ -1275,8 +1410,34 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
 
   const generateAnswer = async (candidate: QuestionCandidate) => {
     const contextVersion = contextVersionRef.current;
-    const resolvedCandidate = await resolveCandidateForAnswer(candidate);
+    // Retrieval does not depend on the model classification, so start it now and let it
+    // run while the classifier call is in flight, instead of paying for both back to back.
+    // Skipped when this call is going to be throttled or queued anyway.
+    const willRunNow =
+      !answerInFlightRef.current &&
+      (answerLastStartedAtRef.current === 0 ||
+        Date.now() - answerLastStartedAtRef.current >= answerThrottleMs);
+    const contextPromise = willRunNow
+      ? buildResourceContext(
+          [
+            candidate.question.trim(),
+            problemMemoryRef.current?.problemStatement,
+            problemMemoryRef.current?.currentApproach
+          ]
+            .filter(Boolean)
+            .join("\n")
+        )
+      : null;
+    // Avoid an unhandled rejection if we return early; the real await below rethrows.
+    contextPromise?.catch(() => undefined);
+    const classifiedCandidate = await resolveCandidateForAnswer(candidate);
     if (contextVersion !== contextVersionRef.current) return;
+    // The user's Explain/Code choice beats intent detection (developer mode only).
+    const forcedStyle = answerStyleRef.current;
+    const resolvedCandidate: QuestionCandidate =
+      forcedStyle !== "auto" && (classifiedCandidate.role || meetingRole) === "developer"
+        ? { ...classifiedCandidate, intent: ANSWER_STYLE_INTENT[forcedStyle] }
+        : classifiedCandidate;
     const trimmed = resolvedCandidate.question.trim();
     if (!trimmed) return;
     if (lastAnsweredRef.current === normalizeQuestionSignature(trimmed)) return;
@@ -1333,7 +1494,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
       ]
         .filter(Boolean)
         .join("\n");
-      const { context } = await buildResourceContext(retrievalQuery);
+      const { context } = await (contextPromise ?? buildResourceContext(retrievalQuery));
       const user = getCurrentUser();
       const selectedFolderLabels = getSelectedFolderLabels();
 
@@ -1346,8 +1507,31 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
         candidateName: user?.name || "Candidate",
         selectedFolderLabels,
         resourceContext: context,
+        stackContext: getStackContext(),
         problemMemory: problemMemoryRef.current,
-        invokeLlm: (prompt) => window.electronAPI.invoke("llm-chat", prompt)
+        // Stream the draft: each call gets its own buffer, and the partially decoded
+        // "answer" field is shown in the pending card as tokens arrive. A follow-up
+        // correction call (language mismatch) simply streams over it.
+        invokeLlm: (prompt) => {
+          // The renderer hot-reloads but the preload only updates on app restart, so an
+          // older bridge may lack llmChatStream: fall back to the non-streaming call.
+          if (typeof window.electronAPI.llmChatStream !== "function") {
+            return window.electronAPI.invoke("llm-chat", prompt);
+          }
+          let raw = "";
+          let shown = "";
+          return window.electronAPI.llmChatStream(prompt, (delta) => {
+            raw += delta;
+            const partial = extractStreamingAnswer(raw);
+            if (!partial || partial === shown || contextVersion !== contextVersionRef.current) return;
+            shown = partial;
+            setAnswers((prev) =>
+              prev.map((item) =>
+                item.id === answerId && item.status === "pending" ? { ...item, streamingText: partial } : item
+              )
+            );
+          });
+        }
       });
       if (contextVersion !== contextVersionRef.current) return;
       const draftLatencyMs = Date.now() - draftStartedAt;
@@ -1375,6 +1559,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
             ? {
                 ...item,
                 response: draftAnswer,
+                streamingText: undefined,
                 status: "ready",
                 stage: "draft",
                 isRefining: false,
@@ -1411,10 +1596,11 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
       });
     } catch (err: any) {
       if (contextVersion !== contextVersionRef.current) return;
+      failedAnswerCandidatesRef.current.set(answerId, candidate);
       setAnswers((prev) =>
         prev.map((item) =>
           item.id === answerId
-            ? { ...item, status: "error", isRefining: false, error: err?.message || "Failed to generate answer." }
+            ? { ...item, status: "error", isRefining: false, error: cleanLlmErrorMessage(err) }
             : item
         )
       );
@@ -1490,6 +1676,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
         draftAnswer: selectedAnswer.response,
         suggestion: getAutoRefinementGoal(answerIntent),
         resourceContext: context,
+        stackContext: getStackContext(),
         problemMemory: problemMemoryRef.current,
         invokeLlm: (prompt) => window.electronAPI.invoke("llm-chat", prompt)
       });
@@ -1555,17 +1742,26 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
     }
   };
 
-  const requestAnswerExpansion = async (answerId: string, suggestion: string) => {
+  const requestAnswerExpansion = async (answerId: string, suggestion: string, label?: string) => {
     const normalizedSuggestion = suggestion.replace(/\s+/g, " ").trim();
     if (!normalizedSuggestion) return;
 
     const selectedAnswer = answers.find((item) => item.id === answerId);
     if (!selectedAnswer || selectedAnswer.status !== "ready" || !selectedAnswer.response) return;
 
+    // Earlier turns of this thread, so "now add caching to it" builds on the last reply
+    // (including any code it produced) instead of the original answer only.
+    const threadHistory = (selectedAnswer.deepDives || [])
+      .filter((dive) => dive.status === "ready" && dive.response)
+      .slice(-4)
+      .map((dive) => `User: ${dive.prompt}\nAssistant: ${truncate(dive.response || "", 1200)}`)
+      .join("\n\n");
+
     const deepDiveId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     const pendingDive: AnswerDeepDive = {
       id: deepDiveId,
       prompt: normalizedSuggestion,
+      label: label?.trim() || undefined,
       status: "pending",
       createdAt: Date.now()
     };
@@ -1575,7 +1771,7 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
         item.id === answerId
           ? {
               ...item,
-              deepDives: [pendingDive, ...(item.deepDives || [])].slice(0, 6)
+              deepDives: [...(item.deepDives || []), pendingDive].slice(-MAX_THREAD_TURNS)
             }
           : item
       )
@@ -1592,22 +1788,46 @@ const MeetingMode: React.FC<MeetingModeProps> = ({
         selectedAnswer.responseMetadata?.intent ||
         selectedAnswer.intent ||
         inferMeetingIntent(selectedAnswer.question, contextWindow, answerRole);
+      // A language/framework named in the follow-up ("now in java") replaces the original one.
+      const requestedLanguage =
+        answerRole === "product_manager"
+          ? undefined
+          : normalizeLanguageLabel(inferLanguageFromText(normalizedSuggestion));
+      const requestedFramework =
+        answerRole === "product_manager"
+          ? undefined
+          : normalizeFrameworkLabel(inferFrameworkFromText(normalizedSuggestion));
       const preferredLanguage =
         answerRole === "product_manager"
           ? undefined
-          : normalizeLanguageLabel(
+          : requestedLanguage ||
+            normalizeLanguageLabel(
               selectedAnswer.responseMetadata?.language ||
                 selectedAnswer.languageHint ||
                 problemMemoryRef.current?.preferredLanguage
             );
+      const inheritedFramework = normalizeFrameworkLabel(
+        selectedAnswer.responseMetadata?.framework ||
+          selectedAnswer.frameworkHint ||
+          problemMemoryRef.current?.preferredFramework
+      );
       const preferredFramework =
         answerRole === "product_manager"
           ? undefined
-          : normalizeFrameworkLabel(
-              selectedAnswer.responseMetadata?.framework ||
-                selectedAnswer.frameworkHint ||
-                problemMemoryRef.current?.preferredFramework
-            );
+          : requestedFramework ||
+            (requestedLanguage &&
+            inferDefaultLanguageForFramework(inheritedFramework) &&
+            inferDefaultLanguageForFramework(inheritedFramework) !== requestedLanguage
+              ? undefined
+              : inheritedFramework);
+      const languageChanged = Boolean(
+        requestedLanguage &&
+          requestedLanguage !==
+            normalizeLanguageLabel(selectedAnswer.responseMetadata?.language || selectedAnswer.languageHint)
+      );
+      if (languageChanged && requestedLanguage) {
+        updateProblemMemory({ preferredLanguage: requestedLanguage, preferredFramework, updatedAt: Date.now() });
+      }
       const prompt = `You are an interview copilot for ${
         answerRole === "product_manager" ? "Product Manager interviews" : "coding interviews"
       }.
@@ -1621,7 +1841,10 @@ ${answerIntent}
 Current answer:
 ${selectedAnswer.response}
 
-User follow-up request:
+Earlier follow-ups in this thread (oldest first):
+${threadHistory || "None."}
+
+User follow-up request (build on the latest reply above; modify it rather than starting over):
 ${normalizedSuggestion}
 
 Recent conversation context:
@@ -1643,15 +1866,48 @@ ${preferredFramework || "unspecified"}`}
 
 Candidate resources:
 ${context || "No resources provided."}
+${answerRole === "product_manager" ? "" : buildStackContext(stackProfileRef.current)}
 
-Return plain text only. Keep it concise, interview-ready, and actionable.
+Format (Markdown, same style as the original answer):
+- Start with one direct sentence that answers the follow-up. No preamble ("Sure", "Here is").
+- Then 2-5 short bullets ("- ") or a numbered list for steps; use **bold** for key terms sparingly.
+- Put any code in ONE fenced block with a language tag (for example \`\`\`java), never inline code dumps.
+- Optional "### Follow-ups" line with up to 2 short likely follow-up questions.
+- No tables, no HTML. Keep it concise, interview-ready, and actionable.
 ${
   answerRole === "product_manager"
     ? "If helpful, mention the user impact, one tradeoff, and one metric or risk."
-    : "If coding-related, preserve the original language and framework and include quick complexity and one edge case."
+    : languageChanged
+    ? `The user switched languages: ALL code must be ${requestedLanguage}${
+        preferredFramework ? ` (${preferredFramework})` : ""
+      }. Translate the earlier code idiomatically; any other language is wrong.`
+    : "Only include code if the follow-up asks for code or changes existing code; then preserve the original language and framework."
 }`;
 
-      const raw = await window.electronAPI.invoke("llm-chat", prompt);
+      const updateDive = (patch: Partial<AnswerDeepDive>) =>
+        setAnswers((prev) =>
+          prev.map((item) =>
+            item.id === answerId
+              ? {
+                  ...item,
+                  deepDives: (item.deepDives || []).map((dive) =>
+                    dive.id === deepDiveId ? { ...dive, ...patch } : dive
+                  )
+                }
+              : item
+          )
+        );
+
+      let raw: unknown;
+      if (typeof window.electronAPI.llmChatStream === "function") {
+        let streamed = "";
+        raw = await window.electronAPI.llmChatStream(prompt, (delta) => {
+          streamed += delta;
+          updateDive({ streamingText: streamed });
+        });
+      } else {
+        raw = await window.electronAPI.invoke("llm-chat", prompt);
+      }
       const expanded = cleanLLMResponse(coerceLlmResponseText(raw));
 
       setAnswers((prev) =>
@@ -1660,7 +1916,9 @@ ${
             ? {
                 ...item,
                 deepDives: (item.deepDives || []).map((dive) =>
-                  dive.id === deepDiveId ? { ...dive, status: "ready", response: expanded } : dive
+                  dive.id === deepDiveId
+                    ? { ...dive, status: "ready", response: expanded, streamingText: undefined }
+                    : dive
                 )
               }
             : item
@@ -1674,7 +1932,9 @@ ${
             ? {
                 ...item,
                 deepDives: (item.deepDives || []).map((dive) =>
-                  dive.id === deepDiveId ? { ...dive, status: "error", error: message } : dive
+                  dive.id === deepDiveId
+                    ? { ...dive, status: "error", error: message, streamingText: undefined }
+                    : dive
                 )
               }
             : item
@@ -1860,17 +2120,6 @@ ${
     return normalized || "javascript";
   };
 
-  const extractCodeBlock = (content: string) => {
-    const match = content.match(/```(\w+)?\n([\s\S]+?)```/);
-    if (!match || typeof match.index !== "number") return null;
-    return {
-      language: match[1] || "",
-      code: match[2].trim(),
-      before: content.slice(0, match.index).trim(),
-      after: content.slice(match.index + match[0].length).trim()
-    };
-  };
-
   const copyToClipboard = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -1883,51 +2132,9 @@ ${
   const renderAnswerContent = (item: AnswerSuggestion) => {
     if (!item.response) return null;
 
-    const extracted = extractCodeBlock(item.response);
-    if (extracted) {
-      return (
-        <div className="meeting-answer-rendered space-y-2">
-          {extracted.before && (
-            <div className="meeting-answer-response whitespace-pre-wrap text-sm">{extracted.before}</div>
-          )}
-          <div className="meeting-answer-code-shell">
-            <div className="meeting-answer-code-toolbar">
-              <span className="meeting-answer-code-label">
-                {normalizeLanguageLabel(extracted.language || item.responseMetadata?.language) || "Code"}
-              </span>
-              <button
-                type="button"
-                onClick={() => copyToClipboard(extracted.code, "code")}
-                className="meeting-answer-copy-button"
-              >
-                Copy
-              </button>
-            </div>
-            <SyntaxHighlighter
-              language={toSyntaxLanguage(
-                extracted.language || item.responseMetadata?.language || item.languageHint,
-                item.responseMetadata?.framework || item.frameworkHint
-              )}
-              style={dracula}
-              customStyle={{
-                margin: 0,
-                padding: "0.85rem",
-                borderRadius: "0.8rem",
-                fontSize: "0.75rem",
-                lineHeight: "1.55",
-                background: "rgba(2, 6, 23, 0.92)"
-              }}
-              showLineNumbers
-              wrapLongLines
-            >
-              {extracted.code}
-            </SyntaxHighlighter>
-          </div>
-          {extracted.after && (
-            <div className="meeting-answer-response whitespace-pre-wrap text-sm">{extracted.after}</div>
-          )}
-        </div>
-      );
+    // Fenced code anywhere in the answer (possibly several blocks) -> shared renderer.
+    if (item.response.includes("```")) {
+      return renderRichText(item.response, item, "md");
     }
 
     const parsed = parseLLMResponse(item.response);
@@ -1976,7 +2183,28 @@ ${
       );
     }
 
-    return <div className="meeting-answer-response whitespace-pre-wrap text-sm">{item.response}</div>;
+    return renderRichText(item.response, item, "md");
+  };
+
+  // One renderer for the first answer, streaming text and "more details" follow-ups, so
+  // they all get the same code highlighting and Markdown formatting.
+  const renderRichText = (text: string, item: AnswerSuggestion, size: "md" | "sm") => {
+    const languageLabel =
+      normalizeLanguageLabel(item.responseMetadata?.language || item.languageHint) || "Code";
+    return (
+      <RichAnswer
+        text={text}
+        size={size}
+        fallbackLabel={languageLabel}
+        onCopy={(code) => copyToClipboard(code, "code")}
+        resolveLanguage={(fenceLanguage) =>
+          toSyntaxLanguage(
+            fenceLanguage || item.responseMetadata?.language || item.languageHint,
+            item.responseMetadata?.framework || item.frameworkHint
+          )
+        }
+      />
+    );
   };
 
   const toTranscriptPayload = (payload: string | LiveTranscriptPayload): LiveTranscriptPayload => {
@@ -2052,7 +2280,9 @@ ${
   };
 
   const handleTranscriptForAnswer = (payload: LiveTranscriptPayload) => {
-    if (isManualCaptureMode()) return;
+    // While the user is recording a question with the mic button, that capture owns the
+    // speech; auto-detection would otherwise answer the same words a second time.
+    if (isManualCaptureMode() || isManualCaptureActive()) return;
     const shouldProcess = hasInterviewerAudioRef.current ? payload.source === "interviewer" : payload.source === "user";
     if (!shouldProcess) return;
 
@@ -2223,6 +2453,14 @@ ${
       return;
     }
 
+    if (sendFollowUpToThread(question)) {
+      updateManualQuestionPreview("");
+      setIsManualQuestionProcessing(false);
+      setLiveTranscript(null);
+      setPartialTranscript(null);
+      return;
+    }
+
     const detectedAt = Date.now();
     const contextWindow = appendLastAskedTranscriptContext(buildConversationContext(8));
     const candidate: QuestionCandidate = {
@@ -2296,9 +2534,47 @@ ${
     }, 900);
   };
 
+  /**
+   * If a follow-up thread is active, send `text` there and return true. Goes through the
+   * handler ref so a stale closure (mic finalize runs from a timer) still sees fresh answers.
+   */
+  const sendFollowUpToThread = (text: string): boolean => {
+    let targetId = followUpTargetRef.current;
+    // "in java" / "do it in python" / "same in go" only makes sense as a rewrite of the
+    // last answer, so treat it as a follow-up even when no thread was picked.
+    if (!targetId && meetingRole === "developer" && isLanguageSwitchRequest(text)) {
+      targetId = answerHandlersRef.current.latestReadyAnswerId();
+      if (targetId) {
+        addLog("info", `🔁 Rewriting the latest answer: ${truncate(text, 80)}`);
+        answerHandlersRef.current
+          .expand(
+            targetId,
+            `Rewrite the code from the latest reply ${text.replace(/[?.!]+$/, "")}. Keep the same behaviour; one fenced code block, then at most 2 short lines.`,
+            text
+          )
+          .catch((error: any) => {
+            addLog("error", `❌ Rewrite failed: ${error?.message || "unknown error"}`);
+          });
+        return true;
+      }
+    }
+    if (!targetId) return false;
+    addLog("info", `↪️ Follow-up: ${truncate(text, 80)}`);
+    answerHandlersRef.current.expand(targetId, text).catch((error: any) => {
+      addLog("error", `❌ Follow-up failed: ${error?.message || "unknown error"}`);
+    });
+    return true;
+  };
+
   const submitTypedQuestion = () => {
     const question = typedQuestionInput.replace(/\s+/g, " ").trim();
     if (!question) return;
+
+    if (sendFollowUpToThread(question)) {
+      setTypedQuestionInput("");
+      setError(null);
+      return;
+    }
 
     const detectedAt = Date.now();
     const contextWindow = appendLastAskedTranscriptContext(buildConversationContext(8));
@@ -2332,32 +2608,39 @@ ${
     });
   };
 
-  const stopChunkedTranscription = () => {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder) return;
-    recorder.ondataavailable = null;
-    recorder.onerror = null;
-    recorder.onstop = null;
-    try {
-      if (recorder.state !== "inactive") recorder.stop();
-    } catch {
-      // no-op
+  const stopChunkedTranscription = (source?: MeetingAudioSource) => {
+    const sources: MeetingAudioSource[] = source ? [source] : ["user", "interviewer"];
+    for (const key of sources) {
+      const recorder = chunkRecordersRef.current[key];
+      if (!recorder) continue;
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
+      try {
+        if (recorder.state !== "inactive") recorder.stop();
+      } catch {
+        // no-op
+      }
+      delete chunkRecordersRef.current[key];
     }
-    mediaRecorderRef.current = null;
-    chunkTranscriptionInFlightRef.current = false;
-    chunkQueueRef.current = [];
+    chunkQueueRef.current = source
+      ? chunkQueueRef.current.filter((entry) => entry.source !== source)
+      : [];
+    if (!source) chunkTranscriptionInFlightRef.current = false;
   };
 
-  const startChunkedTranscription = (stream: MediaStream) => {
-    stopChunkedTranscription();
+  const startChunkedTranscription = (stream: MediaStream, source: MeetingAudioSource = "user") => {
+    stopChunkedTranscription(source);
 
     const preferredMimeTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
     const selectedMimeType =
       preferredMimeTypes.find((type) => MediaRecorder.isTypeSupported?.(type)) || "";
 
+    // Record audio tracks only (a display-capture stream also carries video).
+    const audioOnlyStream = new MediaStream(stream.getAudioTracks());
     const recorder = selectedMimeType
-      ? new MediaRecorder(stream, { mimeType: selectedMimeType })
-      : new MediaRecorder(stream);
+      ? new MediaRecorder(audioOnlyStream, { mimeType: selectedMimeType })
+      : new MediaRecorder(audioOnlyStream);
 
     const processChunkQueue = async () => {
       if (chunkTranscriptionInFlightRef.current) return;
@@ -2366,21 +2649,23 @@ ${
       try {
         while (chunkQueueRef.current.length > 0) {
           if (!meetingStateRef.current.isRecording || meetingStateRef.current.isPaused) break;
-          if (!micEnabledRef.current) {
-            chunkQueueRef.current = [];
-            break;
-          }
           if (!shouldProcessLiveAudio()) {
             chunkQueueRef.current = [];
             break;
           }
           const nextChunk = chunkQueueRef.current.shift();
           if (!nextChunk) continue;
+          // Muting the mic only silences the user's side; interviewer audio keeps flowing.
+          if (nextChunk.source === "user" && !micEnabledRef.current) continue;
 
-          const mimeType = nextChunk.type || selectedMimeType || "audio/webm";
+          const mimeType = nextChunk.blob.type || selectedMimeType || "audio/webm";
           const startedAt = Date.now();
-          const base64 = await blobToBase64(nextChunk);
-          const result = await window.electronAPI.meeting.transcribeChunk(base64, mimeType);
+          const base64 = await blobToBase64(nextChunk.blob);
+          const result = await window.electronAPI.meeting.transcribeChunk(
+            base64,
+            mimeType,
+            nextChunk.source
+          );
           if (!result.success) {
             if (result.error) {
               addLog("error", `❌ Chunk STT error: ${result.error}`);
@@ -2389,7 +2674,7 @@ ${
           }
           const transcript = (result.transcript || "").trim();
           if (transcript) {
-            appendTranscriptEntry({ text: transcript, source: "user" });
+            appendTranscriptEntry({ text: transcript, source: nextChunk.source });
           }
 
           updateAnalyticsRef((current) => ({
@@ -2411,11 +2696,12 @@ ${
     recorder.ondataavailable = (event: BlobEvent) => {
       if (!event.data || event.data.size === 0) return;
       if (!meetingStateRef.current.isRecording || meetingStateRef.current.isPaused) return;
-      if (!micEnabledRef.current) return;
+      if (source === "user" && !micEnabledRef.current) return;
       if (!shouldProcessLiveAudio()) return;
 
-      chunkQueueRef.current.push(event.data);
-      if (chunkQueueRef.current.length > maxChunkQueue) {
+      chunkQueueRef.current.push({ blob: event.data, source });
+      const activeRecorderCount = Math.max(1, Object.keys(chunkRecordersRef.current).length);
+      if (chunkQueueRef.current.length > maxChunkQueue * activeRecorderCount) {
         chunkQueueRef.current.shift();
         droppedLocalChunksRef.current += 1;
       }
@@ -2427,10 +2713,10 @@ ${
     };
 
     recorder.start(chunkRateMs);
-    mediaRecorderRef.current = recorder;
+    chunkRecordersRef.current[source] = recorder;
     addLog(
       "success",
-      `✅ Chunked STT recorder started (${chunkRateMs}ms chunks, queue cap ${maxChunkQueue})`
+      `✅ Chunked STT recorder started for ${source} (${chunkRateMs}ms chunks, queue cap ${maxChunkQueue})`
     );
   };
 
@@ -2502,8 +2788,11 @@ ${
   };
 
   useEffect(() => {
-    logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [logs]);
+    // Smooth scrolling on every log line queues overlapping animations; jump instead,
+    // and skip entirely while the debug panel is hidden.
+    if (!showDebug) return;
+    logsEndRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" });
+  }, [logs, showDebug]);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -2527,6 +2816,85 @@ ${
       // no-op
     }
   }, [selectedSttProvider]);
+
+  const switchLlmModel = async (key: string): Promise<boolean> => {
+    const option = llmModelOptions.find((item) => llmOptionKey(item) === key);
+    const [provider, ...modelParts] = key.split("|");
+    const model = option?.model ?? modelParts.join("|");
+    const result = await window.electronAPI.setLlmModel(provider as LlmModelOption["provider"], model);
+    if (!result.success) {
+      setLlmSwitchError(result.error || "Could not switch model");
+      return false;
+    }
+    setLlmSwitchError("");
+    setSelectedLlmKey(key);
+    const user = getCurrentUser();
+    if (user) {
+      try {
+        localStorage.setItem(`${LLM_MODEL_KEY_PREFIX}${user.id}`, key);
+      } catch {
+        // no-op
+      }
+    }
+    return true;
+  };
+
+  /** Switch to the chosen model, then re-send the question behind a failed answer card. */
+  const retryAnswerWithModel = async (answerId: string, key: string) => {
+    const candidate = failedAnswerCandidatesRef.current.get(answerId);
+    if (!candidate) return;
+    if (!(await switchLlmModel(key))) return;
+    failedAnswerCandidatesRef.current.delete(answerId);
+    setAnswers((prev) => prev.filter((item) => item.id !== answerId));
+    // The failed attempt marked this question as answered; clear that so it is not skipped.
+    lastAnsweredRef.current = null;
+    const label = llmModelOptions.find((option) => llmOptionKey(option) === key)?.label ?? key;
+    addLog("info", `🔁 Retrying with ${label}`);
+    generateAnswer(candidate).catch((error: any) => {
+      addLog("error", `❌ Retry failed: ${error?.message || "unknown"}`);
+    });
+  };
+
+  // Tell the user when a rate-limited free model was swapped for another one.
+  useEffect(() => {
+    const unsubscribe = window.electronAPI.onLlmModelFallback?.(({ from, to }) => {
+      addLog("warning", `⚠️ ${from} hit its limit; answered with ${to} instead`);
+    });
+    return () => unsubscribe?.();
+  }, []);
+
+  // Load the model list once and re-apply the user's last choice (main starts on its .env default).
+  useEffect(() => {
+    if (typeof window.electronAPI.getLlmModelOptions !== "function") return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await window.electronAPI.getLlmModelOptions();
+        if (cancelled) return;
+        setLlmModelOptions(result.options);
+        const currentKey = `${result.provider}|${result.model}`;
+        setSelectedLlmKey(currentKey);
+
+        const user = getCurrentUser();
+        let savedKey: string | null = null;
+        try {
+          savedKey = user ? localStorage.getItem(`${LLM_MODEL_KEY_PREFIX}${user.id}`) : null;
+        } catch {
+          savedKey = null;
+        }
+        const saved = result.options.find((item) => llmOptionKey(item) === savedKey && item.available);
+        if (saved && llmOptionKey(saved) !== currentKey) {
+          const switched = await window.electronAPI.setLlmModel(saved.provider, saved.model);
+          if (!cancelled && switched.success) setSelectedLlmKey(llmOptionKey(saved));
+        }
+      } catch (error) {
+        console.error("[MeetingMode] Failed to load model options:", error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -2646,6 +3014,10 @@ ${
       unsubscribePuterRequest();
 
       if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
+      if (partialTimerRef.current !== null) {
+        window.clearTimeout(partialTimerRef.current);
+        partialTimerRef.current = null;
+      }
       if (questionDebounceRef.current) {
         clearTimeout(questionDebounceRef.current);
         questionDebounceRef.current = null;
@@ -2670,7 +3042,7 @@ ${
     let meetingStarted = false;
     try {
       setError(null);
-      setDuration(0);
+      setMeetingStartedAt(null);
       setLiveTranscript(null);
       setPartialTranscript(null);
       setAnswers([]);
@@ -2751,28 +3123,29 @@ ${
       const activeSources: MeetingAudioSource[] = ["user"];
       if (useChunkedStt) {
         addLog("info", `🆓 Using chunked STT mode (${resolvedSttProvider}).`);
-      } else {
-        try {
-          const displayStream = await navigator.mediaDevices.getDisplayMedia({
-            audio: true,
-            video: true,
-          });
+      }
+      try {
+        // System audio (the other side of the call). The main process answers this
+        // request with a screen source + loopback audio, so no picker is shown.
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          audio: true,
+          video: true,
+        });
 
-          if (displayStream.getAudioTracks().length > 0) {
-            interviewerStreamRef.current = displayStream;
-            hasInterviewerAudioRef.current = true;
-            activeSources.push("interviewer");
-            addLog("success", "✅ Interviewer audio capture enabled");
-          } else {
-            displayStream.getTracks().forEach((track) => track.stop());
-            addLog("warning", "⚠️ Shared screen has no audio track. Continuing with mic-only mode.");
-          }
-        } catch (displayError: any) {
-          addLog(
-            "warning",
-            `⚠️ Interviewer audio unavailable (${displayError?.name || "not granted"}). Continuing with mic-only mode.`
-          );
+        if (displayStream.getAudioTracks().length > 0) {
+          interviewerStreamRef.current = displayStream;
+          hasInterviewerAudioRef.current = true;
+          activeSources.push("interviewer");
+          addLog("success", "✅ Interviewer audio capture enabled (system audio)");
+        } else {
+          displayStream.getTracks().forEach((track) => track.stop());
+          addLog("warning", "⚠️ System audio track unavailable. Continuing with mic-only mode.");
         }
+      } catch (displayError: any) {
+        addLog(
+          "warning",
+          `⚠️ Interviewer audio unavailable (${displayError?.name || "not granted"}). Check Screen Recording permission. Continuing with mic-only mode.`
+        );
       }
 
       const sttStartOptions =
@@ -2811,12 +3184,30 @@ ${
       await syncMeetingAnalytics(true);
 
       if (useChunkedStt) {
-        startChunkedTranscription(micStream);
-        addLog("success", "🎬 Listening with chunked STT");
+        startChunkedTranscription(micStream, "user");
+        if (interviewerStreamRef.current) {
+          startChunkedTranscription(interviewerStreamRef.current, "interviewer");
+        }
+        addLog(
+          "success",
+          interviewerStreamRef.current
+            ? "🎬 Listening with chunked STT (user + interviewer)"
+            : "🎬 Listening with chunked STT"
+        );
       } else {
         const audioContext = new AudioContext({ sampleRate: 16000 });
         audioContextRef.current = audioContext;
-        await audioContext.audioWorklet.addModule("/renderer/audio/audioWorklet.js");
+        try {
+          await audioContext.audioWorklet.addModule("/renderer/audio/audioWorklet.js");
+        } catch (workletError: any) {
+          // Chrome reports a missing worklet file as "The user aborted a request.", which hides
+          // the real cause: the page's server (Vite) is gone or on a different port.
+          throw new Error(
+            `Could not load the audio worklet from ${window.location.origin}. ` +
+              `The dev server may have stopped or moved port. Restart the app with npm start. ` +
+              `(${workletError?.message || workletError})`
+          );
+        }
         addLog("success", "✅ Audio worklet loaded");
 
         createAudioPipeline(audioContext, micStream, "user");
@@ -2830,9 +3221,7 @@ ${
         );
       }
 
-      durationIntervalRef.current = setInterval(() => {
-        setDuration((prev) => prev + 1);
-      }, 1000);
+      setMeetingStartedAt(Date.now());
     } catch (err: any) {
       meetingStateRef.current = { isRecording: false, isPaused: false };
       micEnabledRef.current = true;
@@ -2864,14 +3253,21 @@ ${
             meetingStateRef.current = { isRecording: next.isRecording, isPaused: next.isPaused };
             return next;
           });
-          if (useChunkedStt && mediaRecorderRef.current?.state === "paused") {
-            try {
-              mediaRecorderRef.current.resume();
-            } catch {
-              if (micStreamRef.current) {
-                startChunkedTranscription(micStreamRef.current);
+          if (useChunkedStt) {
+            const streamsBySource: Record<MeetingAudioSource, MediaStream | null> = {
+              user: micStreamRef.current,
+              interviewer: interviewerStreamRef.current
+            };
+            (Object.keys(streamsBySource) as MeetingAudioSource[]).forEach((source) => {
+              const recorder = chunkRecordersRef.current[source];
+              if (recorder?.state !== "paused") return;
+              try {
+                recorder.resume();
+              } catch {
+                const stream = streamsBySource[source];
+                if (stream) startChunkedTranscription(stream, source);
               }
-            }
+            });
           }
           addLog("success", "▶️ Resumed");
         }
@@ -2887,12 +3283,16 @@ ${
             meetingStateRef.current = { isRecording: next.isRecording, isPaused: next.isPaused };
             return next;
           });
-          if (useChunkedStt && mediaRecorderRef.current?.state === "recording") {
-            try {
-              mediaRecorderRef.current.pause();
-            } catch {
-              stopChunkedTranscription();
-            }
+          if (useChunkedStt) {
+            (Object.keys(chunkRecordersRef.current) as MeetingAudioSource[]).forEach((source) => {
+              const recorder = chunkRecordersRef.current[source];
+              if (recorder?.state !== "recording") return;
+              try {
+                recorder.pause();
+              } catch {
+                stopChunkedTranscription(source);
+              }
+            });
             setPartialTranscript(null);
           }
           addLog("warning", "⏸️ Paused");
@@ -2919,7 +3319,7 @@ ${
       if (isManualQuestionRecording || isManualQuestionProcessing) {
         cancelManualQuestionCapture("🎙️ Manual question capture cancelled because the mic was muted.");
       }
-      chunkQueueRef.current = [];
+      chunkQueueRef.current = chunkQueueRef.current.filter((entry) => entry.source !== "user");
       setPartialTranscript(null);
       addLog("warning", "🔇 Mic muted (your voice is not being transcribed)");
       return;
@@ -2970,6 +3370,7 @@ ${
     setIsMicEnabled(true);
 
     await teardownAudioCapture();
+    setMeetingStartedAt(null);
     if (durationIntervalRef.current) {
       clearInterval(durationIntervalRef.current);
       durationIntervalRef.current = null;
@@ -3064,14 +3465,6 @@ ${
     });
   }, [endRequestToken]);
 
-  const formatDuration = (seconds: number) => {
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
-    return `${hrs.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")}:${secs
-      .toString()
-      .padStart(2, "0")}`;
-  };
 
   const toggleJdSelection = (jdId: string) => {
     setResourceScopeSelection((prev) => {
@@ -3108,6 +3501,271 @@ ${
       };
     });
   };
+
+  // Answer cards (syntax highlighting, parsing) are the most expensive part of this
+  // tree. Each card is memoized individually (AnswerCard) so partial transcripts, timers,
+  // typing and a streaming answer only re-render the card whose item actually changed.
+  // Click handlers go through a ref so cached cards never call stale closures.
+  const answerHandlersRef = useRef({
+    refine: requestAnswerRefinement,
+    expand: requestAnswerExpansion,
+    toggleThread: (_id: string) => {},
+    latestReadyAnswerId: (): string | null => null
+  });
+  answerHandlersRef.current = {
+    refine: requestAnswerRefinement,
+    expand: requestAnswerExpansion,
+    toggleThread: (id: string) => {
+      const next = followUpTargetRef.current === id ? null : id;
+      setFollowUpTargetId(next);
+      if (next) {
+        requestAnimationFrame(() => askInputRef.current?.focus());
+      }
+    },
+    // answers are newest-first
+    latestReadyAnswerId: () => answers.find((item) => item.status === "ready" && item.response)?.id ?? null
+  };
+
+  const renderAnswerCard = (item: AnswerSuggestion) => {
+    const role = item.role || meetingRole;
+    const intent = item.responseMetadata?.intent || item.intent;
+    const language = role !== "product_manager" ? item.responseMetadata?.language || item.languageHint : undefined;
+    const isThreadActive = followUpTargetRef.current === item.id;
+    const quickActions = role === "product_manager" ? PM_QUICK_ACTIONS : DEVELOPER_QUICK_ACTIONS;
+    const dives = item.deepDives || [];
+    const isPromptPending = (prompt: string) =>
+      dives.some((dive) => dive.status === "pending" && dive.prompt.toLowerCase() === prompt.toLowerCase());
+    const quickLabels = new Set(quickActions.map((action) => action.label.toLowerCase()));
+    const suggestedFollowUps = (item.followUps || [])
+      .map((entry) => entry.replace(/\s+/g, " ").trim())
+      .filter((entry) => entry && !quickLabels.has(entry.toLowerCase()))
+      .slice(0, 3);
+    const hasDetails =
+      typeof item.confidence === "number" ||
+      typeof item.qualityOverall === "number" ||
+      Boolean(item.responseMetadata?.approach || item.responseMetadata?.timeComplexity) ||
+      Boolean(item.understanding) ||
+      Boolean(item.provider || item.model);
+
+    return (
+      <div key={item.id} className={`meeting-answer-card rounded-lg p-2.5 ${isThreadActive ? "is-thread-active" : ""}`}>
+        <div className="mb-1.5 flex items-start justify-between gap-2">
+          <p className="meeting-answer-question text-sm font-semibold">{item.question}</p>
+          <span className="meeting-answer-time shrink-0 pt-0.5 font-mono text-[10px]">
+            {new Date(item.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </span>
+        </div>
+
+        {(intent || language) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1">
+            {intent && (
+              <span className="meeting-answer-badge is-intent inline-flex items-center rounded px-2 py-0.5 text-[10px] font-semibold">
+                {formatIntentLabel(intent)}
+              </span>
+            )}
+            {language && (
+              <span className="meeting-answer-badge is-language inline-flex items-center rounded px-2 py-0.5 text-[10px] font-semibold">
+                {language}
+              </span>
+            )}
+            {item.isRefining && (
+              <span className="meeting-answer-badge is-refining rounded px-2 py-0.5 text-[10px] font-semibold">
+                Refining...
+              </span>
+            )}
+          </div>
+        )}
+
+        {item.status === "pending" &&
+          (item.streamingText ? (
+            <div className="is-streaming">{renderRichText(item.streamingText, item, "md")}</div>
+          ) : (
+            <div className="meeting-answer-status text-xs">Generating answer...</div>
+          ))}
+        {item.status === "error" && (
+          <div className="space-y-1.5">
+            <div className="meeting-answer-status is-error text-xs">{item.error || "Failed to generate answer."}</div>
+            {failedAnswerCandidatesRef.current.has(item.id) && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[11px] text-slate-600">
+                  {isRateLimitMessage(item.error) ? "Limit reached. Retry with:" : "Retry with:"}
+                </span>
+                {llmModelOptions
+                  .filter((option) => option.available)
+                  .map((option) => {
+                    const key = llmOptionKey(option);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => void retryAnswerWithModel(item.id, key)}
+                        aria-label={option.note}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                          key === selectedLlmKey
+                            ? "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                            : "border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                        }`}
+                      >
+                        {option.label}
+                        {key === selectedLlmKey ? " (same)" : ""}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {item.status === "ready" && item.response && (
+          <div className="space-y-2">
+            {renderAnswerContent(item)}
+
+            {dives.length > 0 && (
+              <div className="meeting-answer-thread space-y-2">
+                {dives.map((dive) => (
+                  <div key={dive.id} className="meeting-answer-thread-turn">
+                    <div className="meeting-answer-thread-prompt mb-1 text-[11px] font-semibold">
+                      ↪ {dive.label || dive.prompt}
+                    </div>
+                    {dive.status === "pending" &&
+                      (dive.streamingText ? (
+                        <div className="is-streaming">{renderRichText(dive.streamingText, item, "sm")}</div>
+                      ) : (
+                        <div className="meeting-answer-deepdive-status text-[11px]">Thinking...</div>
+                      ))}
+                    {dive.status === "error" && (
+                      <div className="meeting-answer-deepdive-status is-error text-[11px]">
+                        {dive.error || "Failed to generate follow-up."}
+                      </div>
+                    )}
+                    {dive.status === "ready" && (
+                      <div className="meeting-answer-deepdive-response">
+                        {renderRichText(dive.response || "", item, "sm")}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1">
+              {quickActions.map((action) => {
+                const pending = isPromptPending(action.prompt);
+                return (
+                  <button
+                    key={`${item.id}-qa-${action.label}`}
+                    type="button"
+                    disabled={pending}
+                    onClick={() => answerHandlersRef.current.expand(item.id, action.prompt, action.label)}
+                    className="meeting-answer-expand-button rounded border px-2 py-0.5 text-[11px]"
+                  >
+                    {pending ? `${action.label}...` : action.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => answerHandlersRef.current.toggleThread(item.id)}
+                className={`meeting-answer-followup-button ml-auto rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                  isThreadActive ? "is-active" : ""
+                }`}
+                aria-label="Send your next typed or spoken message as a follow-up to this answer"
+              >
+                {isThreadActive ? "Following up ✓" : "↪ Follow up"}
+              </button>
+            </div>
+
+            {suggestedFollowUps.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="meeting-answer-inline-note text-[10px]">Likely next:</span>
+                {suggestedFollowUps.map((suggestion) => {
+                  const pending = isPromptPending(suggestion);
+                  return (
+                    <button
+                      key={`${item.id}-fu-${suggestion}`}
+                      type="button"
+                      disabled={pending}
+                      onClick={() => answerHandlersRef.current.expand(item.id, suggestion)}
+                      className="meeting-answer-suggestion rounded px-1.5 py-0.5 text-left text-[11px]"
+                    >
+                      {pending ? `${suggestion}...` : suggestion}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {hasDetails && (
+              <details className="meeting-answer-details text-[11px]">
+                <summary className="cursor-default select-none">Details</summary>
+                <div className="mt-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="meeting-answer-badge is-stage rounded px-2 py-0.5 text-[10px] font-semibold">
+                      {item.stage === "refined" ? "Refined" : "Draft"}
+                    </span>
+                    {typeof item.confidence === "number" && (
+                      <span className="meeting-answer-badge is-confidence rounded px-2 py-0.5 text-[10px] font-semibold">
+                        {item.confidence}% confidence
+                      </span>
+                    )}
+                    {typeof item.qualityOverall === "number" && (
+                      <span className="meeting-answer-badge is-quality rounded px-2 py-0.5 text-[10px] font-semibold">
+                        {Math.round(item.qualityOverall * 100)}% quality
+                      </span>
+                    )}
+                    {!item.isRefining && (
+                      <button
+                        type="button"
+                        onClick={() => answerHandlersRef.current.refine(item.id)}
+                        className="meeting-answer-expand-button rounded border px-2 py-0.5 text-[10px]"
+                      >
+                        {item.stage === "refined" ? "Refine again" : "Refine answer"}
+                      </button>
+                    )}
+                  </div>
+                  {role !== "product_manager" && item.responseMetadata?.approach && (
+                    <div>
+                      <span className="font-semibold">Approach:</span> {item.responseMetadata.approach}
+                    </div>
+                  )}
+                  {role !== "product_manager" &&
+                    (item.responseMetadata?.timeComplexity || item.responseMetadata?.spaceComplexity) && (
+                      <div>
+                        <span className="font-semibold">Complexity:</span>{" "}
+                        {item.responseMetadata?.timeComplexity || "n/a"} / {item.responseMetadata?.spaceComplexity || "n/a"}
+                      </div>
+                    )}
+                  {item.understanding && (
+                    <div>
+                      <span className="font-semibold">Edge cases:</span>{" "}
+                      {item.understanding.edgeCases.join(", ") || "none"}
+                    </div>
+                  )}
+                  {(item.provider || item.model) && (
+                    <div className="meeting-answer-metadata">
+                      {[item.provider, item.model, typeof item.latencyMs === "number" ? `${item.latencyMs}ms` : ""]
+                        .filter(Boolean)
+                        .join(" • ")}
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const answerCards = answers.map((item) => (
+    <AnswerCard
+      key={item.id}
+      item={item}
+      meetingRole={meetingRole}
+      isThreadActive={followUpTargetId === item.id}
+      render={renderAnswerCard}
+    />
+  ));
+  const followUpTarget = followUpTargetId ? answers.find((item) => item.id === followUpTargetId) : undefined;
 
   if (showTitleInput && !meeting) {
     const currentUser = getCurrentUser();
@@ -3185,6 +3843,13 @@ ${
             {getMeetingRoleDescription(meetingRole)}
           </div>
         </div>
+
+        {meetingRole === "developer" && (
+          <div className="meeting-section mb-4 rounded-xl p-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-700">Your Stack</div>
+            <StackProfileEditor profile={stackProfile} onChange={setStackProfile} tone="light" />
+          </div>
+        )}
 
         <div className="meeting-section mb-4 rounded-xl p-3">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -3265,6 +3930,34 @@ ${
             AI will search only selected folders and can use multiple folders together.
           </div>
         </div>
+
+        {llmModelOptions.length > 0 && (
+          <div className="meeting-section mb-4 rounded-xl p-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-700">
+              AI Model
+            </div>
+            <div className="flex flex-col gap-1 text-xs">
+              <span className="text-slate-700">Answers are written by</span>
+              <ModelPicker
+                variant="field"
+                options={llmModelOptions}
+                value={selectedLlmKey}
+                optionKey={llmOptionKey}
+                onChange={(key) => void switchLlmModel(key)}
+                ariaLabel="Answers are written by"
+              />
+            </div>
+            {llmSwitchError ? (
+              <div className="mt-2 text-[11px] text-red-600">{llmSwitchError}</div>
+            ) : (
+              <div className="mt-2 text-[11px] text-slate-600">
+                {selectedLlmKey.startsWith("groq|")
+                  ? "Free Groq models share an 8K tokens/minute limit per model; fast questions back-to-back can hit it."
+                  : "Uses your Claude credit. Switch anytime; the next answer uses the new model."}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="meeting-section mb-4 rounded-xl p-3">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -3407,155 +4100,384 @@ ${
     );
   }
 
+  const isPaused = Boolean(meeting?.isPaused);
+  const canRecordQuestion = Boolean(meeting?.isRecording) && !isPaused && isMicEnabled && !isManualQuestionProcessing;
+  const composerBusy = isManualQuestionRecording || isManualQuestionProcessing;
+
   return (
     <div
-      className={`meeting-mode-shell meeting-mode-live chat-container mx-auto flex w-full min-w-0 flex-col p-4 ${
+      className={`meeting-mode-shell meeting-mode-live chat-container mx-auto flex w-full min-w-0 flex-col p-3 ${
         compact ? "max-w-[700px]" : "max-w-[880px]"
       }`}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-1">
-          <div className="flex items-center gap-1 rounded bg-white/20 px-2 py-1 text-xs text-white">
-            <Mic className="h-3 w-3 text-white" />
-            <span className="font-semibold">{meeting?.title}</span>
-          </div>
-          <div className="flex items-center gap-1 rounded bg-white/20 px-2 py-1 text-xs text-white">
-            <BriefcaseBusiness className="h-3 w-3 text-white" />
-            <span className="font-semibold">{getMeetingRoleLabel(meetingRole)}</span>
-          </div>
+      {/* Header: status on the left, meeting controls on the right. */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {meeting?.isRecording && (
-            <div className="flex items-center gap-1 rounded bg-white/20 px-2 py-1 text-xs text-white">
-              <div
-                className={`h-1.5 w-1.5 rounded-full ${
-                  meeting.isPaused ? "bg-yellow-500" : "animate-pulse bg-red-500"
-                }`}
+            <div className="meeting-chip flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${isPaused ? "bg-yellow-400" : "animate-pulse bg-red-500"}`}
               />
-              <span className="font-mono">{formatDuration(duration)}</span>
+              <MeetingTimer startedAt={meetingStartedAt} className="font-mono" />
             </div>
+          )}
+          <span className="meeting-chip truncate rounded-md px-2 py-1 text-xs font-semibold">
+            {meeting?.title}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              handleMeetingRoleChange(meetingRole === "developer" ? "product_manager" : "developer")
+            }
+            className="meeting-chip is-button flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold"
+            aria-label="Switch interview role"
+          >
+            <BriefcaseBusiness className="h-3 w-3" />
+            {meetingRole === "product_manager" ? "PM" : "Dev"}
+          </button>
+          {llmModelOptions.length > 0 && (
+            // Same switch as the start screen's "AI Model" picker; the next answer uses it.
+            <ModelPicker
+              variant="chip"
+              options={llmModelOptions}
+              value={selectedLlmKey}
+              optionKey={llmOptionKey}
+              onChange={(key) => void switchLlmModel(key)}
+              icon={<Cpu className="h-3 w-3 shrink-0" />}
+            />
+          )}
+          {llmSwitchError && (
+            <span className="meeting-answer-status is-error truncate rounded-md px-2 py-1 text-[11px]">
+              {llmSwitchError}
+            </span>
           )}
         </div>
 
-        <div className="flex gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {meeting?.isRecording && (
             <>
               <button
+                type="button"
                 onClick={togglePause}
-                className="flex items-center gap-1 rounded bg-yellow-500/80 px-2 py-1 text-xs text-white hover:bg-yellow-600/80"
+                className="meeting-icon-button rounded-md p-1.5"
+                aria-label={isPaused ? "Resume" : "Pause"}
               >
-                {meeting.isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                {meeting.isPaused ? "Resume" : "Pause"}
+                {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
               </button>
               <button
+                type="button"
                 onClick={toggleMicCapture}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-xs text-white ${
-                  isMicEnabled ? "bg-emerald-600/80 hover:bg-emerald-700/80" : "bg-slate-600/80 hover:bg-slate-700/80"
-                }`}
+                className={`meeting-icon-button rounded-md p-1.5 ${isMicEnabled ? "" : "is-off"}`}
+                aria-label={isMicEnabled ? "Mute mic" : "Unmute mic"}
               >
-                {isMicEnabled ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
-                {isMicEnabled ? "Mic On" : "Mic Off"}
+                {isMicEnabled ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
               </button>
             </>
           )}
           <button
-            onClick={() => setShowDebug(!showDebug)}
-            className={`flex items-center gap-1 rounded px-2 py-1 text-xs text-white ${
-              showDebug ? "bg-blue-500/80" : "bg-white/20"
-            }`}
+            type="button"
+            onClick={() => setShowDetails(!showDetails)}
+            className={`meeting-icon-button rounded-md p-1.5 ${showDetails ? "is-active" : ""}`}
+            aria-label="Meeting details"
           >
-            <Terminal className="h-3 w-3" />
-            Debug
+            <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
           <button
+            type="button"
             onClick={compact ? handleEndMeeting : onClose}
             disabled={compact && isEndingMeeting}
-            className={`rounded px-2 py-1 text-xs text-white ${
-              compact
-                ? "bg-red-500/80 hover:bg-red-600/80 disabled:cursor-not-allowed disabled:opacity-60"
-                : "bg-white/20"
-            }`}
+            className="meeting-end-button rounded-md px-2 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {compact ? (isEndingMeeting ? "Ending..." : "End Meeting") : <X className="h-3 w-3" />}
+            {compact ? (isEndingMeeting ? "Ending..." : "End") : <X className="h-3.5 w-3.5" />}
           </button>
         </div>
       </div>
 
-      {meeting?.isRecording && (liveTranscript || partialTranscript) && (
-        <div className="mb-3 rounded-xl border border-blue-300/45 bg-gradient-to-r from-sky-500/30 via-cyan-500/20 to-emerald-500/25 p-3">
-          <div className="mb-1 flex items-center gap-1">
-            <div className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-            <span className="text-xs font-bold text-white">LIVE</span>
-          </div>
-          {liveTranscript && (
-            <p className="mb-1 text-sm font-medium text-white">
-              <span className="font-semibold text-white">{formatSourceLabel(liveTranscript.source)}:</span>{" "}
-              {liveTranscript.text}
-            </p>
-          )}
-          {partialTranscript && (
-            <p className="text-sm italic text-white/90">
-              <span className="font-semibold text-white">{formatSourceLabel(partialTranscript.source)}:</span>{" "}
-              {partialTranscript.text}
-            </p>
-          )}
+      {error && (
+        <div className="meeting-answer-status is-error mb-2 flex items-start justify-between gap-2 rounded-md px-2 py-1 text-xs">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
+            <X className="h-3 w-3" />
+          </button>
         </div>
       )}
 
-      {sttStatus && (
-        <div className="mb-3 rounded-xl border border-white/35 bg-slate-900/45 p-2.5 text-xs text-slate-100">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              Provider: <strong>{sttStatus.provider || "unknown"}</strong>
-            </span>
-            <span>Reconnects: {sttStatus.reconnectCount}</span>
-            <span>Fallbacks: {sttStatus.fallbackCount}</span>
-            <span>Dropped chunks: {sttStatus.droppedAudioChunks}</span>
-            <span>Avg STT latency: {Math.round(sttStatus.avgSttLatencyMs)}ms</span>
-          </div>
+      {/* Diagnostics live behind the sliders button so they do not crowd the answers. */}
+      {showDetails && (
+        <div className="meeting-details-panel mb-2 space-y-2 rounded-xl p-2.5 text-xs">
+          <LlmQuotaPanel />
+          {meetingRole === "developer" && (
+            <details className="meeting-answer-details">
+              <summary className="cursor-default select-none font-semibold">
+                Stack:{" "}
+                {stackProfile.enabled
+                  ? [stackProfile.language, stackProfile.framework].filter(Boolean).join(" + ") || "not set"
+                  : "off"}
+              </summary>
+              <div className="mt-2">
+                <StackProfileEditor profile={stackProfile} onChange={setStackProfile} tone="dark" />
+              </div>
+            </details>
+          )}
+          {sttStatus && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              <span>
+                STT: <strong>{sttStatus.provider || "unknown"}</strong>
+              </span>
+              <span>Reconnects {sttStatus.reconnectCount}</span>
+              <span>Fallbacks {sttStatus.fallbackCount}</span>
+              <span>Dropped {sttStatus.droppedAudioChunks}</span>
+              <span>Latency {Math.round(sttStatus.avgSttLatencyMs)}ms</span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowDebug(!showDebug)}
+            className={`meeting-answer-mode-button flex items-center gap-1 rounded-md px-2 py-1 ${showDebug ? "is-active" : ""}`}
+          >
+            <Terminal className="h-3 w-3" />
+            {showDebug ? "Hide logs" : "Show logs"}
+          </button>
+          {showDebug && (
+            <div className="max-h-32 overflow-y-auto rounded bg-gray-900/90 p-2">
+              <div className="space-y-0.5 font-mono text-[10px]">
+                {logs.map((log, i) => (
+                  <div
+                    key={i}
+                    className={
+                      log.level === "error"
+                        ? "text-red-400"
+                        : log.level === "warning"
+                        ? "text-yellow-400"
+                        : log.level === "success"
+                        ? "text-green-400"
+                        : "text-blue-400"
+                    }
+                  >
+                    {log.message}
+                  </div>
+                ))}
+                <div ref={logsEndRef} />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       <div
-        className={`mb-3 grid ${compact ? "min-h-[260px]" : "min-h-[320px]"} flex-1 grid-cols-1 gap-3 md:grid-cols-2`}
+        className={`grid ${compact ? "min-h-[260px]" : "min-h-[320px]"} flex-1 grid-cols-1 gap-2.5 md:grid-cols-2`}
       >
+        {/* Answers come first on narrow windows: they are what you look at mid-interview. */}
+        <div className="meeting-scroll-panel meeting-answer-panel order-1 flex max-h-[62vh] flex-col overflow-hidden rounded-xl md:order-2">
+          <div className="meeting-composer space-y-2 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="meeting-answer-title text-sm font-bold">
+                {meetingRole === "product_manager" ? "PM Answers" : "Answers"}
+              </h3>
+              <button
+                type="button"
+                onClick={handleAnswerFromScreen}
+                disabled={isScreenAnswering || meetingRole === "product_manager"}
+                className="meeting-answer-action-button meeting-answer-screen-button flex items-center gap-1 rounded border px-2 py-1 text-xs font-semibold"
+              >
+                <Monitor className="h-3 w-3" />
+                {isScreenAnswering ? "Reading..." : "From screen"}
+              </button>
+            </div>
+
+            {followUpTarget && (
+              <div className="meeting-followup-chip flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px]">
+                <CornerDownRight className="h-3 w-3 shrink-0" />
+                <span className="truncate">
+                  Following up on: <strong>{followUpTarget.question}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFollowUpTargetId(null)}
+                  className="ml-auto shrink-0"
+                  aria-label="Stop following up"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitTypedQuestion();
+              }}
+            >
+              <button
+                type="button"
+                onClick={isManualQuestionRecording ? stopManualQuestionCapture : startManualQuestionCapture}
+                disabled={!isManualQuestionRecording && !canRecordQuestion}
+                className={`meeting-record-button flex shrink-0 items-center justify-center rounded-lg p-2 ${
+                  isManualQuestionRecording ? "is-recording" : ""
+                }`}
+                aria-label={isManualQuestionRecording ? "Stop recording" : "Record question"}
+              >
+                {isManualQuestionRecording ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+              </button>
+              <input
+                ref={askInputRef}
+                type="text"
+                value={typedQuestionInput}
+                onChange={(event) => setTypedQuestionInput(event.target.value)}
+                placeholder={
+                  isManualQuestionRecording
+                    ? "Listening..."
+                    : followUpTarget
+                    ? "Add to it, e.g. \"now add caching\""
+                    : "Ask a question..."
+                }
+                disabled={composerBusy}
+                className="meeting-answer-input min-w-0 flex-1 rounded-lg px-3 py-2 text-sm focus:outline-none disabled:cursor-not-allowed"
+              />
+              <button
+                type="submit"
+                disabled={composerBusy || typedQuestionInput.replace(/\s+/g, " ").trim().length === 0}
+                className="meeting-answer-send flex shrink-0 items-center rounded-lg p-2 disabled:cursor-not-allowed"
+                aria-label="Send"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </form>
+
+            {answerCaptureMode === "manual" && !isManualQuestionRecording && !isManualQuestionProcessing && (
+              <div className="meeting-answer-callout is-processing flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px]">
+                <span>Manual mode: not listening. Tap 🎤 to ask, or switch to Auto.</span>
+                <button
+                  type="button"
+                  onClick={() => setAnswerCaptureMode("auto")}
+                  className="shrink-0 font-semibold underline underline-offset-2"
+                >
+                  Auto
+                </button>
+              </div>
+            )}
+
+            {(isManualQuestionRecording || isManualQuestionProcessing) && (
+              <div
+                className={`meeting-answer-callout rounded-md px-2 py-1 text-[11px] ${
+                  isManualQuestionRecording ? "is-recording" : "is-processing"
+                }`}
+              >
+                {isManualQuestionRecording
+                  ? manualQuestionPreview
+                    ? `● ${manualQuestionPreview}`
+                    : "● Listening... tap ■ when done."
+                  : "Preparing the answer..."}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <div className="meeting-answer-mode-toggle inline-flex rounded-lg p-0.5">
+                {(["auto", "manual"] as AnswerCaptureMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setAnswerCaptureMode(mode)}
+                    disabled={composerBusy}
+                    className={`meeting-answer-mode-button rounded-md px-2 py-0.5 ${
+                      answerCaptureMode === mode ? "is-active" : ""
+                    }`}
+                    aria-label={
+                      mode === "auto"
+                        ? "Answer automatically when a question is heard"
+                        : "Only answer what you record or type"
+                    }
+                  >
+                    {mode === "auto" ? "Auto" : "Manual"}
+                  </button>
+                ))}
+              </div>
+              {meetingRole === "developer" && (
+                <div className="meeting-answer-mode-toggle inline-flex rounded-lg p-0.5">
+                  {(["auto", "explain", "code"] as AnswerStyle[]).map((style) => (
+                    <button
+                      key={style}
+                      type="button"
+                      onClick={() => setAnswerStyle(style)}
+                      className={`meeting-answer-mode-button rounded-md px-2 py-0.5 ${
+                        answerStyle === style ? "is-active" : ""
+                      }`}
+                    >
+                      {style === "auto" ? "Smart" : style === "explain" ? "Explain" : "Code"}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <span className="meeting-answer-count ml-auto">{answers.length}</span>
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
+            {answers.length === 0 ? (
+              <div className="meeting-answer-empty py-6 text-center text-xs">
+                <MessageSquare className="meeting-answer-empty-icon mx-auto mb-2 h-7 w-7" />
+                <p>
+                  {answerCaptureMode === "manual"
+                    ? "Tap the mic or type a question."
+                    : `Listening for ${getMeetingRoleLabel(meetingRole).toLowerCase()} questions. You can also tap the mic or type.`}
+                </p>
+                {!hasInterviewerAudioRef.current && (
+                  <p className="meeting-answer-empty-subtext mt-1 text-[11px]">Mic-only: detection uses your mic.</p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">{answerCards}</div>
+            )}
+          </div>
+        </div>
+
         <div
           ref={transcriptScrollRef}
-          className="meeting-scroll-panel meeting-transcript-panel max-h-[52vh] overflow-y-auto rounded-xl p-3"
+          className="meeting-scroll-panel meeting-transcript-panel order-2 max-h-[40vh] overflow-y-auto rounded-xl p-2.5 md:order-1 md:max-h-[62vh]"
         >
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between gap-2">
             <h3 className="meeting-transcript-title text-sm font-bold">Conversation</h3>
             <div className="flex items-center gap-2">
+              <span className="meeting-transcript-count text-[11px]">{meeting?.transcripts.length || 0} lines</span>
               {meeting?.isRecording && (
                 <button
                   type="button"
                   onClick={handleClearMeetingContext}
                   disabled={isClearingContext}
-                  className={`meeting-answer-action-button meeting-answer-clear-button rounded border px-2 py-1 text-xs font-semibold transition ${
-                    isClearingContext ? "is-disabled cursor-not-allowed" : ""
-                  }`}
+                  className="meeting-answer-action-button meeting-answer-clear-button rounded border px-2 py-0.5 text-[11px] font-semibold"
+                  aria-label="Forget the conversation and answers so far"
                 >
-                  {isClearingContext ? "Clearing..." : "Clear context"}
+                  {isClearingContext ? "Clearing..." : "Clear"}
                 </button>
               )}
-              <span className="meeting-transcript-count text-xs">{meeting?.transcripts.length || 0} lines</span>
             </div>
           </div>
 
           {(!meeting || meeting.transcripts.length === 0) && !partialTranscript && !liveTranscript && (
-            <div className="meeting-transcript-empty py-8 text-center text-xs">
-              <Mic className="meeting-transcript-empty-icon mx-auto mb-2 h-8 w-8" />
-              <p>Waiting for transcript...</p>
+            <div className="meeting-transcript-empty py-6 text-center text-xs">
+              <Mic className="meeting-transcript-empty-icon mx-auto mb-2 h-7 w-7" />
+              <p>
+                {answerCaptureMode === "manual"
+                  ? "Manual mode only transcribes while you record."
+                  : isPaused
+                  ? "Paused."
+                  : !isMicEnabled
+                  ? "Mic is off. Waiting for interviewer audio..."
+                  : "Waiting for transcript..."}
+              </p>
             </div>
           )}
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {meeting?.transcripts.map((item, i) => (
-              <div key={`${item.timestamp}-${i}`} className="meeting-transcript-card rounded-lg p-2.5">
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="meeting-transcript-speaker text-xs font-semibold">
+              <div key={`${item.timestamp}-${i}`} className="meeting-transcript-card rounded-lg px-2.5 py-1.5">
+                <div className="mb-0.5 flex items-center justify-between">
+                  <span className="meeting-transcript-speaker text-[11px] font-semibold">
                     {formatSourceLabel(item.source === "interviewer" ? "interviewer" : "user")}
                   </span>
                   <span className="meeting-transcript-time font-mono text-[10px]">
-                    {new Date(item.timestamp).toLocaleTimeString()}
+                    {new Date(item.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
                 </div>
                 <p className="meeting-transcript-text text-sm">{item.text}</p>
@@ -3563,11 +4485,11 @@ ${
             ))}
 
             {partialTranscript && (
-              <div className="meeting-transcript-live rounded p-2">
-                <div className="mb-1 flex items-center gap-1">
+              <div className="meeting-transcript-live rounded px-2.5 py-1.5">
+                <div className="mb-0.5 flex items-center gap-1">
                   <div className="meeting-transcript-live-dot h-1.5 w-1.5 animate-pulse rounded-full" />
-                  <span className="meeting-transcript-live-label text-xs font-semibold">
-                    {formatSourceLabel(partialTranscript.source)} (live)
+                  <span className="meeting-transcript-live-label text-[11px] font-semibold">
+                    {formatSourceLabel(partialTranscript.source)}
                   </span>
                 </div>
                 <p className="meeting-transcript-live-text text-sm italic">{partialTranscript.text}</p>
@@ -3575,367 +4497,7 @@ ${
             )}
           </div>
         </div>
-
-        <div className="meeting-scroll-panel meeting-answer-panel max-h-[52vh] overflow-y-auto rounded-xl p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <h3 className="meeting-answer-title text-sm font-bold">
-              {meetingRole === "product_manager" ? "PM Answers" : "AI Answers"}
-            </h3>
-            <div className="meeting-answer-toolbar flex flex-wrap items-center justify-end gap-2">
-              <div className="meeting-answer-mode-toggle inline-flex rounded-lg p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => handleMeetingRoleChange("developer")}
-                  className={`meeting-answer-mode-button rounded-md px-2 py-1 transition ${
-                    meetingRole === "developer" ? "is-active" : ""
-                  }`}
-                >
-                  Developer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleMeetingRoleChange("product_manager")}
-                  className={`meeting-answer-mode-button rounded-md px-2 py-1 transition ${
-                    meetingRole === "product_manager" ? "is-active" : ""
-                  }`}
-                >
-                  Product Manager
-                </button>
-              </div>
-              <div className="meeting-answer-mode-toggle inline-flex rounded-lg p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setAnswerCaptureMode("auto")}
-                  disabled={isManualQuestionRecording || isManualQuestionProcessing}
-                  className={`meeting-answer-mode-button rounded-md px-2 py-1 transition ${
-                    answerCaptureMode === "auto"
-                      ? "is-active"
-                      : ""
-                  } disabled:cursor-not-allowed disabled:opacity-60`}
-                >
-                  Auto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnswerCaptureMode("manual")}
-                  disabled={isManualQuestionRecording || isManualQuestionProcessing}
-                  className={`meeting-answer-mode-button rounded-md px-2 py-1 transition ${
-                    answerCaptureMode === "manual"
-                      ? "is-active"
-                      : ""
-                  } disabled:cursor-not-allowed disabled:opacity-60`}
-                >
-                  Manual
-                </button>
-              </div>
-              {answerCaptureMode === "manual" && (
-                <button
-                  type="button"
-                  onClick={isManualQuestionRecording ? stopManualQuestionCapture : startManualQuestionCapture}
-                  disabled={isManualQuestionProcessing || meeting?.isPaused || !isMicEnabled}
-                  className={`meeting-answer-action-button rounded border px-2 py-1 text-xs font-semibold transition ${
-                    isManualQuestionRecording
-                      ? "is-recording"
-                      : isManualQuestionProcessing || meeting?.isPaused || !isMicEnabled
-                      ? "is-disabled cursor-not-allowed"
-                      : "is-manual"
-                  }`}
-                >
-                  {isManualQuestionRecording
-                    ? "Stop question"
-                    : isManualQuestionProcessing
-                    ? "Processing..."
-                    : "Record question"}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleAnswerFromScreen}
-                disabled={isScreenAnswering || meetingRole === "product_manager"}
-                className={`meeting-answer-action-button meeting-answer-screen-button rounded border px-2 py-1 text-xs font-semibold transition ${
-                  isScreenAnswering || meetingRole === "product_manager"
-                    ? "is-disabled cursor-not-allowed"
-                    : ""
-                }`}
-              >
-                {meetingRole === "product_manager"
-                  ? "Screen Q&A (Dev only)"
-                  : isScreenAnswering
-                  ? "Analyzing screen..."
-                  : "Answer from screen"}
-              </button>
-              <span className="meeting-answer-count text-xs">{answers.length} items</span>
-            </div>
-          </div>
-
-          {answerCaptureMode === "manual" && (
-            <div
-              className={`meeting-answer-callout mb-3 rounded-lg px-3 py-2 text-xs ${
-                isManualQuestionRecording
-                  ? "is-recording"
-                  : isManualQuestionProcessing
-                  ? "is-processing"
-                  : manualQuestionPreview
-                  ? "has-preview"
-                  : ""
-              }`}
-            >
-              <div className="font-semibold">Manual mode</div>
-              <div className="mt-1">
-                {isManualQuestionRecording
-                  ? "Recording your mic question now. Click Stop question when you finish."
-                  : isManualQuestionProcessing
-                  ? "Finalizing the captured question and preparing the answer..."
-                  : manualQuestionPreview
-                  ? `Last captured question: ${manualQuestionPreview}`
-                  : "Click Record question to capture only your next question, then the AI will answer after you stop."}
-              </div>
-            </div>
-          )}
-
-          <form
-            className="mb-3 flex items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitTypedQuestion();
-            }}
-          >
-            <input
-              type="text"
-              value={typedQuestionInput}
-              onChange={(event) => setTypedQuestionInput(event.target.value)}
-              placeholder="Type a question and press Enter"
-              disabled={isManualQuestionRecording || isManualQuestionProcessing}
-              className="meeting-answer-input min-w-0 flex-1 rounded-lg px-3 py-2 text-sm focus:outline-none disabled:cursor-not-allowed"
-            />
-            <button
-              type="submit"
-              disabled={
-                isManualQuestionRecording ||
-                isManualQuestionProcessing ||
-                typedQuestionInput.replace(/\s+/g, " ").trim().length === 0
-              }
-              className="meeting-answer-send rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed"
-            >
-              Send
-            </button>
-          </form>
-
-          {answers.length === 0 ? (
-            <div className="meeting-answer-empty py-8 text-center text-xs">
-              <MessageSquare className="meeting-answer-empty-icon mx-auto mb-2 h-8 w-8" />
-              <p>No answers yet</p>
-              <p className="meeting-answer-empty-subtext mt-1 text-xs">
-                {answerCaptureMode === "manual"
-                  ? `Manual mode is on. Record a question and stop to generate a ${getMeetingRoleLabel(meetingRole)} answer.`
-                  : `Answers appear when a likely ${getMeetingRoleLabel(meetingRole).toLowerCase()} question is detected.`}
-              </p>
-              {!hasInterviewerAudioRef.current && (
-                <p className="meeting-answer-empty-subtext mt-1 text-xs">Mic-only mode is active; question detection uses mic transcript.</p>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {answers.map((item) => (
-                <div key={item.id} className="meeting-answer-card rounded-lg p-2.5">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="meeting-answer-card-label text-xs font-semibold">Question</span>
-                    <span className="meeting-answer-time font-mono text-[10px]">
-                      {new Date(item.createdAt).toLocaleTimeString()}
-                    </span>
-                  </div>
-                  <p className="meeting-answer-question mb-2 text-sm">{item.question}</p>
-
-                  <div className="mb-2 flex flex-wrap items-center gap-1">
-                    {(item.responseMetadata?.intent || item.intent) && (
-                      <div className="meeting-answer-badge is-intent inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold">
-                        {formatIntentLabel(item.responseMetadata?.intent || item.intent)}
-                      </div>
-                    )}
-                    {item.role !== "product_manager" && (item.responseMetadata?.language || item.languageHint) && (
-                      <div className="meeting-answer-badge is-language inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold">
-                        {item.responseMetadata?.language || item.languageHint}
-                      </div>
-                    )}
-                    {item.role !== "product_manager" && (item.responseMetadata?.framework || item.frameworkHint) && (
-                      <div className="meeting-answer-badge is-framework inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold">
-                        {item.responseMetadata?.framework || item.frameworkHint}
-                      </div>
-                    )}
-                  </div>
-
-                  {typeof item.confidence === "number" && (
-                    <div className="meeting-answer-badge is-confidence mb-2 inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold">
-                      {item.confidence}% confidence
-                    </div>
-                  )}
-
-                  {typeof item.qualityOverall === "number" && (
-                    <div className="meeting-answer-badge is-quality mb-2 ml-1 inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold">
-                      {Math.round(item.qualityOverall * 100)}% quality
-                    </div>
-                  )}
-
-                  {item.status === "pending" && <div className="meeting-answer-status text-xs">Generating answer...</div>}
-                  {item.status === "error" && (
-                    <div className="meeting-answer-status is-error text-xs">{item.error || "Failed to generate answer."}</div>
-                  )}
-                  {item.status === "ready" && item.response && (
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="meeting-answer-badge is-stage rounded px-2 py-0.5 text-[10px] font-semibold">
-                          {item.stage === "refined" ? "Refined" : "Draft"}
-                        </span>
-                        {item.isRefining && (
-                          <span className="meeting-answer-badge is-refining rounded px-2 py-0.5 text-[10px] font-semibold">
-                            Refining...
-                          </span>
-                        )}
-                        {!item.isRefining && (
-                          <button
-                            type="button"
-                            onClick={() => requestAnswerRefinement(item.id)}
-                            className="meeting-answer-expand-button rounded border px-2 py-0.5 text-[10px]"
-                          >
-                            {item.stage === "refined" ? "Refine again" : "Refine"}
-                          </button>
-                        )}
-                        {item.qualityNotes && (
-                          <span className="meeting-answer-inline-note text-[10px]">{item.qualityNotes}</span>
-                        )}
-                      </div>
-                      {renderAnswerContent(item)}
-
-                      {item.role !== "product_manager" && (item.responseMetadata?.framework ||
-                        item.responseMetadata?.approach ||
-                        item.responseMetadata?.timeComplexity ||
-                        item.responseMetadata?.spaceComplexity) && (
-                        <div className="meeting-answer-understanding rounded px-2 py-1 text-xs">
-                          <div className="font-semibold">Answer metadata</div>
-                          {item.responseMetadata?.framework && (
-                            <div className="mt-1">
-                              <span className="font-semibold">Framework:</span> {item.responseMetadata.framework}
-                            </div>
-                          )}
-                          {item.responseMetadata?.approach && (
-                            <div className="mt-1">
-                              <span className="font-semibold">Approach:</span> {item.responseMetadata.approach}
-                            </div>
-                          )}
-                          {(item.responseMetadata?.timeComplexity || item.responseMetadata?.spaceComplexity) && (
-                            <div className="mt-1">
-                              <span className="font-semibold">Complexity:</span>{" "}
-                              {item.responseMetadata?.timeComplexity || "n/a"} /{" "}
-                              {item.responseMetadata?.spaceComplexity || "n/a"}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="meeting-answer-expand-panel rounded px-2 py-1 text-xs">
-                        <div className="meeting-answer-expand-title mb-1 font-semibold">Need another angle?</div>
-                        <div className="flex flex-wrap gap-1">
-                          {getExpansionSuggestions(item).map((suggestion) => {
-                            const pendingSamePrompt = Boolean(
-                              (item.deepDives || []).find(
-                                (dive) =>
-                                  dive.status === "pending" &&
-                                  dive.prompt.toLowerCase() === suggestion.toLowerCase()
-                              )
-                            );
-                            return (
-                              <button
-                                key={`${item.id}-expand-${suggestion}`}
-                                type="button"
-                                disabled={pendingSamePrompt}
-                                onClick={() => requestAnswerExpansion(item.id, suggestion)}
-                                className={`meeting-answer-expand-button rounded border px-2 py-0.5 text-xs ${
-                                  pendingSamePrompt
-                                    ? "is-disabled cursor-not-allowed"
-                                    : ""
-                                }`}
-                              >
-                                {pendingSamePrompt ? `${suggestion}...` : suggestion}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {item.deepDives && item.deepDives.length > 0 && (
-                        <div className="meeting-answer-deepdive rounded px-2 py-1 text-xs">
-                          <div className="meeting-answer-deepdive-title mb-1 font-semibold">More details</div>
-                          <div className="space-y-1">
-                            {item.deepDives.map((dive) => (
-                              <div key={dive.id} className="meeting-answer-deepdive-item rounded px-2 py-1">
-                                <div className="meeting-answer-deepdive-prompt mb-0.5 text-[10px] font-semibold">{dive.prompt}</div>
-                                {dive.status === "pending" && (
-                                  <div className="meeting-answer-deepdive-status text-[10px]">Generating details...</div>
-                                )}
-                                {dive.status === "error" && (
-                                  <div className="meeting-answer-deepdive-status is-error text-[10px]">{dive.error || "Failed to generate details."}</div>
-                                )}
-                                {dive.status === "ready" && (
-                                  <div className="meeting-answer-deepdive-response whitespace-pre-wrap text-xs">
-                                    {dive.response}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {item.understanding && (
-                        <div className="meeting-answer-understanding rounded px-2 py-1 text-xs">
-                          <div className="font-semibold">Extracted constraints / edge cases</div>
-                          <div className="mt-1">
-                            Constraints: {item.understanding.constraints.join(", ") || "none"}
-                          </div>
-                          <div>
-                            Edge cases: {item.understanding.edgeCases.join(", ") || "none"}
-                          </div>
-                        </div>
-                      )}
-                      {(item.provider || item.model || typeof item.latencyMs === "number") && (
-                        <div className="meeting-answer-metadata text-[10px]">
-                          {item.provider ? `Provider: ${item.provider}` : "Provider: unknown"}{" "}
-                          {item.model ? `• Model: ${item.model}` : ""}{" "}
-                          {typeof item.latencyMs === "number" ? `• ${item.latencyMs}ms` : ""}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
-
-      {showDebug && (
-        <div className="mb-3 max-h-32 overflow-y-auto rounded bg-gray-900/90 p-2">
-          <div className="space-y-0.5 font-mono text-[10px]">
-            {logs.map((log, i) => (
-              <div
-                key={i}
-                className={
-                  log.level === "error"
-                    ? "text-red-400"
-                    : log.level === "warning"
-                    ? "text-yellow-400"
-                    : log.level === "success"
-                    ? "text-green-400"
-                    : "text-blue-400"
-                }
-              >
-                {log.message}
-              </div>
-            ))}
-            <div ref={logsEndRef} />
-          </div>
-        </div>
-      )}
     </div>
   );
 };

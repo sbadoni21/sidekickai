@@ -32,7 +32,7 @@ const ScreenshotItem: React.FC<ScreenshotItemProps> = ({
         <div className="w-full h-full relative">
           {isLoading && (
             <div className="absolute inset-0 bg-black bg-opacity-50 z-10 flex items-center justify-center">
-              <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full motion-safe:animate-spin" />
             </div>
           )}
           <img

@@ -192,14 +192,14 @@ const Resources: React.FC<ResourcesProps> = ({ onClose }) => {
 
   if (!currentUser) {
     return (
-      <div className="w-[600px] liquid-glass chat-container p-6 text-center">
+      <div className="w-full max-w-[600px] mx-auto liquid-glass chat-container p-6 text-center">
         <div className="text-sm text-gray-800">Please sign in to manage resources.</div>
       </div>
     )
   }
 
   return (
-    <div className="w-[920px] liquid-glass chat-container p-6">
+    <div className="w-full max-w-[920px] mx-auto liquid-glass chat-container p-4 sm:p-6">
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-sm font-semibold text-gray-900">Resources Library</h2>
@@ -210,7 +210,7 @@ const Resources: React.FC<ResourcesProps> = ({ onClose }) => {
         <button
           onClick={onClose}
           className="p-1 rounded hover:bg-white/40 transition"
-          title="Close"
+          aria-label="Close"
         >
           <X className="w-4 h-4 text-gray-600" />
         </button>

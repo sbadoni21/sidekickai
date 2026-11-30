@@ -1,6 +1,6 @@
 // main.ts
 
-import { app, BrowserWindow, Tray, Menu, nativeImage } from "electron"
+import { app, BrowserWindow, Tray, Menu, nativeImage, session, desktopCapturer } from "electron"
 import { initializeIpcHandlers } from "./ipcHandlers"
 import { WindowHelper } from "./WindowHelper"
 import { ScreenshotHelper } from "./ScreenshotHelper"
@@ -84,7 +84,8 @@ export class AppState {
   // Meeting state
   private currentMeeting: Meeting | null = null
   private meetingHistory: Meeting[] = []
-  private incognitoMode = false
+  // On by default: the window starts hidden from screen sharing and stays on top.
+  private incognitoMode = true
 
   // Processing events
   public readonly PROCESSING_EVENTS = {
@@ -317,6 +318,10 @@ export class AppState {
     this.windowHelper.resizeWindowBy(deltaWidth, deltaHeight)
   }
 
+  public setWindowCollapsed(collapsed: boolean): { collapsed: boolean } {
+    return this.windowHelper.setCollapsed(collapsed)
+  }
+
   public clearQueues(): void {
     this.screenshotHelper.clearQueues()
 
@@ -529,6 +534,29 @@ export type {
   MindMapNode
 }
 
+// Lets the renderer's getDisplayMedia() capture system audio (the other side of a call)
+// without showing a picker. Requires Screen Recording permission on macOS.
+function registerSystemAudioCapture() {
+  session.defaultSession.setDisplayMediaRequestHandler(
+    (_request, callback) => {
+      desktopCapturer
+        .getSources({ types: ["screen"] })
+        .then((sources) => {
+          if (sources.length === 0) {
+            callback({})
+            return
+          }
+          callback({ video: sources[0], audio: "loopback" })
+        })
+        .catch((error) => {
+          console.error("System audio capture failed:", error)
+          callback({})
+        })
+    },
+    { useSystemPicker: false }
+  )
+}
+
 // Application initialization
 async function initializeApp() {
   applyRuntimeSecretsToEnv()
@@ -540,7 +568,13 @@ async function initializeApp() {
   }
 
   app.commandLine.appendSwitch("disable-background-timer-throttling")
+  if (process.platform === "darwin") {
+    // Enables system-audio loopback for getDisplayMedia via ScreenCaptureKit (macOS 13+).
+    app.commandLine.appendSwitch("enable-features", "MacLoopbackAudioForScreenShare")
+  }
   await app.whenReady()
+
+  registerSystemAudioCapture()
 
   const appState = AppState.getInstance()
 

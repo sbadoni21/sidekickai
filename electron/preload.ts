@@ -1,6 +1,7 @@
 // preload.ts - FIXED: Single contextBridge.exposeInMainWorld call
 
 import { contextBridge, ipcRenderer } from "electron"
+import type { GroqRateLimitSnapshot as LlmRateLimitSnapshot } from "./LLMHelper"
 
 type MeetingAudioSource = "user" | "interviewer"
 
@@ -51,6 +52,12 @@ interface MeetingSttStatus {
 }
 
 type MeetingSttProvider = "auto" | "elevenlabs" | "google" | "groq" | "puter"
+
+interface LlmModelOptionsResult {
+  provider: "ollama" | "groq" | "claude"
+  model: string
+  options: Array<{ provider: "claude" | "groq"; model: string; label: string; note: string; available: boolean }>
+}
 
 interface MeetingStartOptions {
   sttProvider?: MeetingSttProvider
@@ -110,6 +117,7 @@ interface ElectronAPI {
   moveWindowUp: () => Promise<void>
   moveWindowDown: () => Promise<void>
   resizeWindowBy: (payload: { deltaWidth: number; deltaHeight: number }) => Promise<void>
+  setWindowCollapsed: (collapsed: boolean) => Promise<{ collapsed: boolean }>
   analyzeAudioFromBase64: (data: string, mimeType: string) => Promise<{ text: string; timestamp: number }>
   analyzeAudioFile: (path: string) => Promise<{ text: string; timestamp: number }>
   analyzeImageFile: (path: string) => Promise<void>
@@ -120,7 +128,9 @@ interface ElectronAPI {
   onIncognitoModeChanged: (callback: (enabled: boolean) => void) => () => void
   
   // LLM Model Management
-  getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "groq"; model: string; isOllama: boolean }>
+  getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "groq" | "claude"; model: string; isOllama: boolean }>
+  getLlmModelOptions: () => Promise<LlmModelOptionsResult>
+  setLlmModel: (provider: "claude" | "groq", model: string) => Promise<{ success: boolean; error?: string }>
   getAvailableOllamaModels: () => Promise<string[]>
   switchToOllama: (model?: string, url?: string) => Promise<{ success: boolean; error?: string }>
   switchToGroq: (apiKey?: string) => Promise<{ success: boolean; error?: string }>
@@ -165,6 +175,19 @@ interface ElectronAPI {
   audio: {
     sendPCM: (buffer: ArrayBuffer, source?: MeetingAudioSource) => void;
   };
+  llmChatStream: (prompt: string, onDelta: (delta: string) => void) => Promise<string>;
+  getLlmRateLimits: () => Promise<LlmRateLimitSnapshot[]>;
+  onLlmRateLimits: (callback: (snapshots: LlmRateLimitSnapshot[]) => void) => () => void;
+  onLlmModelFallback: (callback: (payload: { from: string; to: string }) => void) => () => void;
+  vector: {
+    status: () => { configured: boolean; missing: string[] };
+    request: (
+      operation: "upsert-data" | "delete" | "query-data",
+      namespace: string,
+      method: "POST" | "DELETE",
+      body?: unknown
+    ) => Promise<unknown>;
+  };
      
   
   // Meeting Assistant API
@@ -173,7 +196,7 @@ interface ElectronAPI {
     pause: () => Promise<{ success: boolean; error?: string }>;
     resume: () => Promise<{ success: boolean; error?: string }>;
     stop: () => Promise<{ success: boolean; meeting?: Meeting; error?: string }>;
-    transcribeChunk: (audioBase64: string, mimeType: string) => Promise<{ success: boolean; transcript?: string; error?: string }>;
+    transcribeChunk: (audioBase64: string, mimeType: string, source?: MeetingAudioSource) => Promise<{ success: boolean; transcript?: string; error?: string }>;
     respondPuterTranscribe: (
       requestId: string,
       payload: { success: boolean; transcript?: string; error?: string }
@@ -244,6 +267,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   moveWindowDown: () => ipcRenderer.invoke("move-window-down"),
   resizeWindowBy: (payload: { deltaWidth: number; deltaHeight: number }) =>
     ipcRenderer.invoke("resize-window-by", payload),
+  setWindowCollapsed: (collapsed: boolean) => ipcRenderer.invoke("set-window-collapsed", collapsed),
 
   // Audio & Image Analysis
   analyzeAudioFromBase64: (data: string, mimeType: string) => 
@@ -379,6 +403,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   
   // LLM Model Management
   getCurrentLlmConfig: () => ipcRenderer.invoke("get-current-llm-config"),
+  getLlmModelOptions: () => ipcRenderer.invoke("llm-get-model-options"),
+  setLlmModel: (provider: "claude" | "groq", model: string) =>
+    ipcRenderer.invoke("llm-set-model", provider, model),
   getAvailableOllamaModels: () => ipcRenderer.invoke("get-available-ollama-models"),
   switchToOllama: (model?: string, url?: string) => ipcRenderer.invoke("switch-to-ollama", model, url),
   switchToGroq: (apiKey?: string) => ipcRenderer.invoke("switch-to-groq", apiKey),
@@ -399,6 +426,40 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.send("audio:pcm", { buffer, source })
     },
   },
+  llmChatStream: async (prompt: string, onDelta: (delta: string) => void) => {
+    const requestId = `llm-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+    const listener = (_: unknown, payload: { requestId?: string; delta?: string }) => {
+      if (payload?.requestId === requestId && payload.delta) onDelta(payload.delta)
+    }
+    ipcRenderer.on("llm:stream-delta", listener)
+    try {
+      return await ipcRenderer.invoke("llm-chat-stream", requestId, prompt)
+    } finally {
+      ipcRenderer.removeListener("llm:stream-delta", listener)
+    }
+  },
+  getLlmRateLimits: () => ipcRenderer.invoke("llm:get-rate-limits"),
+  onLlmRateLimits: (callback: (snapshots: LlmRateLimitSnapshot[]) => void) => {
+    const subscription = (_: unknown, snapshots: LlmRateLimitSnapshot[]) => callback(snapshots)
+    ipcRenderer.on("llm:rate-limits", subscription)
+    return () => {
+      ipcRenderer.removeListener("llm:rate-limits", subscription)
+    }
+  },
+  onLlmModelFallback: (callback: (payload: { from: string; to: string }) => void) => {
+    const subscription = (_: unknown, payload: { from: string; to: string }) => callback(payload)
+    ipcRenderer.on("llm:model-fallback", subscription)
+    return () => {
+      ipcRenderer.removeListener("llm:model-fallback", subscription)
+    }
+  },
+  // Vector store calls are proxied through the main process so the Upstash token never
+  // ships in the renderer bundle (anything read via import.meta.env.VITE_* is inlined).
+  vector: {
+    status: () => ipcRenderer.sendSync("vector:status"),
+    request: (operation, namespace, method, body) =>
+      ipcRenderer.invoke("vector:request", { operation, namespace, method, body }),
+  },
 
   // Meeting Assistant API - ALL METHODS IN ONE OBJECT
   meeting: {
@@ -415,8 +476,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     stop: () => 
       ipcRenderer.invoke("meeting:stop"),
 
-    transcribeChunk: (audioBase64: string, mimeType: string) => 
-      ipcRenderer.invoke("meeting:transcribe-chunk", audioBase64, mimeType),
+    transcribeChunk: (audioBase64: string, mimeType: string, source?: MeetingAudioSource) =>
+      ipcRenderer.invoke("meeting:transcribe-chunk", audioBase64, mimeType, source),
 
     respondPuterTranscribe: (
       requestId: string,

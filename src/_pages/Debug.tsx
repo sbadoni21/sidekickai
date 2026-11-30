@@ -1,8 +1,7 @@
 // Debug.tsx
 import React, { useState, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "react-query"
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
-import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
+import { SyntaxHighlighter, dracula } from "../lib/syntaxHighlighter";
 import { ComplexitySection, ContentSection } from "./Solutions"
 import ScreenshotQueue from "../components/Queue/ScreenshotQueue"
 import {
@@ -110,7 +109,7 @@ const CodeComparisonSection = ({
       {isLoading ? (
         <div className="space-y-1">
           <div className="mt-3 flex">
-            <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+            <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent motion-safe:animate-pulse">
               Loading code comparison...
             </p>
           </div>
@@ -311,15 +310,8 @@ const Debug: React.FC<DebugProps> = ({ isProcessing, setIsProcessing }) => {
     // Set up resize observer
     const updateDimensions = () => {
       if (contentRef.current) {
-        let contentHeight = contentRef.current.scrollHeight
-        const contentWidth = contentRef.current.scrollWidth
-        if (isTooltipVisible) {
-          contentHeight += tooltipHeight
-        }
-        window.electronAPI.updateContentDimensions({
-          width: contentWidth,
-          height: contentHeight
-        })
+        // Window sizing is owned by App.tsx (one measurement for the whole window);
+        // a second reporter here used to fight it and grow the window on every change.
       }
     }
 

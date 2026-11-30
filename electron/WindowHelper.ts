@@ -28,6 +28,9 @@ const startUrl = isDev
 const fallbackFileUrl = `file://${resolveRendererIndex()}`
 const MIN_WINDOW_WIDTH = 300
 const MIN_WINDOW_HEIGHT = 200
+/** Size of the window while collapsed to a dot, and its gap from the screen corner. */
+const COLLAPSED_DOT_SIZE = 56
+const COLLAPSED_DOT_MARGIN = 12
 
 export class WindowHelper {
   private mainWindow: BrowserWindow | null = null
@@ -43,7 +46,12 @@ export class WindowHelper {
   private currentX: number = 0
   private currentY: number = 0
   private isApplyingProgrammaticResize: boolean = false
+  private lastProgrammaticBounds: { x: number; y: number; width: number; height: number; at: number } | null = null
   private manualResizeLocked: boolean = false
+  /** Full-size bounds to return to while the window is collapsed to a dot (null = expanded). */
+  private collapsedRestoreBounds: Electron.Rectangle | null = null
+  /** Where the user last left the dot; reused the next time the window collapses. */
+  private collapsedDotPosition: { x: number; y: number } | null = null
 
   constructor(appState: AppState) {
     this.appState = appState
@@ -87,9 +95,61 @@ export class WindowHelper {
     this.safeApplyWindowFlag(() => this.mainWindow?.setAlwaysOnTop(enabled), "setAlwaysOnTop")
   }
 
+  public isCollapsed(): boolean {
+    return this.collapsedRestoreBounds !== null
+  }
+
+  /**
+   * Collapse the window to a small dot in the top-right corner of its screen, or expand it
+   * back to where it was. The page stays loaded, so a running meeting keeps going.
+   */
+  public setCollapsed(collapsed: boolean): { collapsed: boolean } {
+    const win = this.mainWindow
+    if (!win || win.isDestroyed()) return { collapsed: false }
+    if (collapsed === this.isCollapsed()) return { collapsed }
+
+    if (collapsed) {
+      const bounds = win.getBounds()
+      this.collapsedRestoreBounds = bounds
+      const workArea = screen.getDisplayMatching(bounds).workArea
+      const remembered = this.collapsedDotPosition
+      const rememberedOnScreen =
+        remembered !== null &&
+        screen.getAllDisplays().some(({ workArea: area }) =>
+          remembered.x >= area.x &&
+          remembered.y >= area.y &&
+          remembered.x + COLLAPSED_DOT_SIZE <= area.x + area.width &&
+          remembered.y + COLLAPSED_DOT_SIZE <= area.y + area.height
+        )
+      const position = rememberedOnScreen
+        ? remembered!
+        : {
+            x: workArea.x + workArea.width - COLLAPSED_DOT_SIZE - COLLAPSED_DOT_MARGIN,
+            y: workArea.y + COLLAPSED_DOT_MARGIN
+          }
+      win.setMinimumSize(COLLAPSED_DOT_SIZE, COLLAPSED_DOT_SIZE)
+      win.setResizable(false)
+      this.setBoundsSafely({ ...position, width: COLLAPSED_DOT_SIZE, height: COLLAPSED_DOT_SIZE })
+      return { collapsed: true }
+    }
+
+    const restore = this.collapsedRestoreBounds!
+    this.collapsedDotPosition = { x: win.getBounds().x, y: win.getBounds().y }
+    this.collapsedRestoreBounds = null
+    win.setResizable(true)
+    win.setMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+    this.setBoundsSafely(restore)
+    this.windowPosition = { x: restore.x, y: restore.y }
+    this.windowSize = { width: restore.width, height: restore.height }
+    this.currentX = restore.x
+    this.currentY = restore.y
+    win.focus()
+    return { collapsed: false }
+  }
+
   public setWindowDimensions(width: number, height: number): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-    if (this.manualResizeLocked) return
+    if (this.manualResizeLocked || this.isCollapsed()) return
 
     const currentBounds = this.mainWindow.getBounds()
 
@@ -105,9 +165,12 @@ export class WindowHelper {
     const maxAllowedHeight = Math.max(MIN_WINDOW_HEIGHT, workArea.height)
 
     // Ensure width/height stay in valid bounds.
+    // width <= 0 means "keep the current width": the renderer sends a preferred width
+    // only when the view changes, so the window never creeps wider on its own.
+    const requestedWidth = width > 0 ? Math.ceil(width) : currentBounds.width
     const newWidth = Math.max(
       MIN_WINDOW_WIDTH,
-      Math.min(Math.ceil(width + 32), maxAllowedWidth)
+      Math.min(requestedWidth, maxAllowedWidth)
     )
     const newHeight = Math.max(
       MIN_WINDOW_HEIGHT,
@@ -140,6 +203,7 @@ export class WindowHelper {
   public resizeWindowBy(deltaWidth: number, deltaHeight: number): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     if (!Number.isFinite(deltaWidth) || !Number.isFinite(deltaHeight)) return
+    if (this.isCollapsed()) return
 
     this.manualResizeLocked = true
 
@@ -182,6 +246,19 @@ export class WindowHelper {
     height: number
   }): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    const current = this.mainWindow.getBounds()
+    if (
+      current.x === bounds.x &&
+      current.y === bounds.y &&
+      current.width === bounds.width &&
+      current.height === bounds.height
+    ) {
+      return // nothing to do; skips a native resize + full relayout
+    }
+    // macOS can deliver the "resize" event after setBounds returns, so a flag cleared in
+    // `finally` misses it and the app's own resize got treated as a manual one (which
+    // switches auto-fit off for good). Remember the target bounds instead.
+    this.lastProgrammaticBounds = { ...bounds, at: Date.now() }
     this.isApplyingProgrammaticResize = true
     try {
       this.mainWindow.setBounds(bounds)
@@ -205,7 +282,11 @@ export class WindowHelper {
       minWidth: MIN_WINDOW_WIDTH,
       minHeight: MIN_WINDOW_HEIGHT,
       webPreferences: {
-        nodeIntegration: true,
+        // The renderer talks to Node only through the preload bridge. Keeping Node out of
+        // the page means injected or remote content (Puter SDK, fetched URLs) cannot reach
+        // fs/child_process. sandbox stays off so the preload keeps its current behaviour.
+        nodeIntegration: false,
+        sandbox: false,
         contextIsolation: true,
         preload: path.join(__dirname, "preload.js")
       },
@@ -217,6 +298,9 @@ export class WindowHelper {
       hasShadow: false,
       backgroundColor: "#00000000",
       focusable: true,
+      // One click on the collapsed dot (or any control) acts even when the window is not
+      // focused, instead of the first click only focusing it on macOS.
+      acceptFirstMouse: true,
       resizable: true,
       movable: true,
       x: 100, // Start at a visible position
@@ -238,6 +322,16 @@ export class WindowHelper {
     }
 
     this.applyIncognitoWindowMode(this.appState.getIncognitoMode())
+
+    // Dev only: copy renderer warnings/errors into the terminal log, where they can be read
+    // without opening DevTools. Levels: 0 verbose, 1 info, 2 warning, 3 error.
+    if (process.env.NODE_ENV === "development") {
+      this.mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+        if (level < 2) return
+        const where = sourceId ? ` (${sourceId.split("/").pop()}:${line})` : ""
+        console.log(`[renderer ${level === 3 ? "error" : "warn"}] ${message}${where}`)
+      })
+    }
 
     this.mainWindow.webContents.on(
       "did-fail-load",
@@ -324,10 +418,18 @@ export class WindowHelper {
     })
 
     this.mainWindow.on("resize", () => {
-      if (this.mainWindow) {
+      // The dot's size is not the user's window size; keep the restore bounds instead.
+      if (this.mainWindow && !this.isCollapsed()) {
         const bounds = this.mainWindow.getBounds()
         this.windowSize = { width: bounds.width, height: bounds.height }
-        if (!this.isApplyingProgrammaticResize) {
+        const expected = this.lastProgrammaticBounds
+        const isOurResize =
+          this.isApplyingProgrammaticResize ||
+          (expected !== null &&
+            Date.now() - expected.at < 1000 &&
+            Math.abs(bounds.width - expected.width) <= 2 &&
+            Math.abs(bounds.height - expected.height) <= 2)
+        if (!isOurResize) {
           this.manualResizeLocked = true
         }
       }

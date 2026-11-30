@@ -2,23 +2,127 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==========================================================================
+   DESIGN TOKENS
+   --------------------------------------------------------------------------
+   Philosophy
+   1. Two surface families, one token layer.
+      - "Chrome" (nav, dashboard, workspace, setup forms) is a light frosted
+        surface: near-opaque so slate text stays legible over any desktop.
+      - "Glass" (live meeting, answers, transcript, code) is dark translucent
+        glass with backdrop blur: it floats over other apps as an overlay.
+      Each family has 3 levels: 0 = window/shell, 1 = panel, 2 = raised card.
+   2. Type scale: 11 / 12 / 13 / 14 / 16 / 18 px. Body line-height 1.55,
+      headings 1.25. Metadata is 11px; answers are 14px.
+   3. Spacing follows a 4px rhythm (4, 8, 12, 16, 20, 24).
+   4. Radii: 8px controls, 12px cards/panels, 16px window shells, pills 999px.
+      Borders are 1px and subtle. Only one soft shadow level (--shadow).
+   5. Calm hierarchy: the answer text and code are the hero. Badges and
+      metadata are quiet neutrals; meaning is carried by a small colored dot
+      or tinted text, never by a rainbow of fills.
+   6. One accent (blue) for primary actions, active state and focus.
+      Status colors (success / warning / danger / info) are used sparingly.
+   7. Every interactive element has hover, visible keyboard focus and
+      disabled states; transitions are 120-180ms; reduced motion is honored.
+   ========================================================================== */
+
 :root {
-  --app-bg-base: #f2f6ff;
-  --app-bg-soft: #e8f1ff;
-  --app-bg-deep: #dce9ff;
-  --app-card: #ffffff;
-  --app-card-soft: #f8fbff;
-  --app-border: #d8e1f0;
-  --app-border-strong: #becbe0;
-  --app-ink: #0f172a;
-  --app-ink-soft: #42526a;
-  --app-accent: #2563eb;
-  --app-accent-2: #0ea5e9;
-  --app-success: #0f766e;
-  --app-danger: #dc2626;
-  --app-shadow-lg: 0 22px 55px rgba(15, 23, 42, 0.22);
-  --app-shadow-md: 0 12px 28px rgba(15, 23, 42, 0.14);
+  /* Typography */
+  --font-sans: "Manrope", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --lh-tight: 1.25;
+  --lh-body: 1.55;
+
+  /* Spacing (4px rhythm) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Radii */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-shell: 16px;
+  --radius-pill: 999px;
+
+  /* Accent (single) */
+  --accent: #3b82f6;
+  --accent-strong: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-border: rgba(59, 130, 246, 0.36);
+  --accent-text: #1d4ed8;
+  --accent-text-on-dark: #93c5fd;
+  --focus-ring: rgba(96, 165, 250, 0.7);
+
+  /* Status */
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #38bdf8;
+  --success-on-dark: #6ee7b7;
+  --warning-on-dark: #fcd34d;
+  --danger-on-dark: #fca5a5;
+  --info-on-dark: #7dd3fc;
+
+  /* Chrome (light) surfaces */
+  --chrome-0: rgba(246, 248, 251, 0.97);
+  --chrome-1: rgba(255, 255, 255, 0.96);
+  --chrome-2: rgba(241, 245, 249, 0.92);
+  --chrome-border: rgba(15, 23, 42, 0.09);
+  --chrome-border-strong: rgba(15, 23, 42, 0.16);
+  --chrome-text: #0f172a;
+  --chrome-text-2: #475569;
+  --chrome-text-3: #64748b;
+  --chrome-hover: rgba(15, 23, 42, 0.05);
+
+  /* Glass (dark) surfaces */
+  --glass-0: rgba(11, 15, 23, 0.62);
+  --glass-1: rgba(14, 19, 29, 0.8);
+  --glass-2: rgba(255, 255, 255, 0.045);
+  --glass-hover: rgba(255, 255, 255, 0.08);
+  --glass-active: rgba(255, 255, 255, 0.13);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-border-strong: rgba(255, 255, 255, 0.16);
+  --glass-text: rgba(248, 250, 252, 0.96);
+  --glass-text-2: rgba(226, 232, 240, 0.78);
+  --glass-text-3: rgba(203, 213, 225, 0.56);
+  --glass-blur: blur(12px) saturate(130%);
+  --code-bg: rgba(4, 7, 14, 0.88);
+
+  /* Elevation (single level) */
+  --shadow: 0 4px 16px rgba(2, 6, 23, 0.18);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 160ms;
+
+  /* Legacy aliases (kept for compatibility) */
+  --app-bg-base: var(--chrome-0);
+  --app-card: var(--chrome-1);
+  --app-card-soft: var(--chrome-2);
+  --app-border: var(--chrome-border);
+  --app-border-strong: var(--chrome-border-strong);
+  --app-ink: var(--chrome-text);
+  --app-ink-soft: var(--chrome-text-2);
+  --app-accent: var(--accent);
+  --app-success: var(--success);
+  --app-danger: var(--danger);
+  --app-shadow-md: var(--shadow);
+  --app-shadow-lg: var(--shadow);
 }
+
+/* ==========================================================================
+   BASE
+   ========================================================================== */
 
 html,
 body,
@@ -29,37 +133,144 @@ body,
 }
 
 body {
-  font-family: "Manrope", "Segoe UI", sans-serif;
-  color: var(--app-ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  color: var(--chrome-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-mono);
+}
+
+::selection {
+  background: rgba(59, 130, 246, 0.32);
+}
+
+/* Visible keyboard focus everywhere (mouse clicks stay clean) */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+button,
+[role="button"],
+a,
+input,
+select,
+textarea {
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+/* Thin custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background: rgba(100, 116, 139, 0.38);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.6);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Scrollbars on dark glass */
+.meeting-mode-live,
+.meeting-mode-live *,
+.meeting-scroll-panel,
+.app-window-shell-meeting,
+.app-window-shell-meeting *,
+.liquid-glass-bar,
+.liquid-glass-dark {
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.meeting-mode-live ::-webkit-scrollbar-thumb,
+.meeting-scroll-panel::-webkit-scrollbar-thumb,
+.app-window-shell-meeting ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: padding-box;
+}
+
+.meeting-mode-live ::-webkit-scrollbar-thumb:hover,
+.meeting-scroll-panel::-webkit-scrollbar-thumb:hover,
+.app-window-shell-meeting ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+  background-clip: padding-box;
+}
+
+/* ==========================================================================
+   WINDOW + PAGE SHELLS
+   ========================================================================== */
 
 .app-page-shell {
   min-height: 100%;
   background:
-    radial-gradient(1200px 700px at 10% -10%, rgba(37, 99, 235, 0.16), transparent 68%),
-    radial-gradient(1000px 650px at 100% 100%, rgba(14, 165, 233, 0.14), transparent 72%),
-    linear-gradient(160deg, var(--app-bg-base), var(--app-bg-soft) 55%, var(--app-bg-deep));
-  animation: appPageIn 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    radial-gradient(900px 420px at 0% -20%, rgba(59, 130, 246, 0.07), transparent 70%),
+    var(--chrome-0);
+  animation: appPageIn 220ms var(--ease);
 }
 
 .app-page-surface {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(247, 251, 255, 0.94));
+  background: transparent;
 }
 
 .app-window-shell {
   position: relative;
   width: 100%;
   min-height: 100%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(244, 250, 255, 0.95));
-  border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  outline: 1px solid rgba(15, 23, 42, 0.18);
-  outline-offset: -1px;
+  background: var(--chrome-0);
+  border-radius: var(--radius-shell);
+  border: 1px solid var(--chrome-border-strong);
+  outline: 1px solid rgba(255, 255, 255, 0.5);
+  outline-offset: -2px;
   overflow: hidden;
-  box-shadow:
-    0 22px 48px rgba(15, 23, 42, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  transition: border-color 300ms ease, box-shadow 340ms ease, background 340ms ease;
+  box-shadow: var(--shadow);
+  transition:
+    border-color 180ms var(--ease),
+    background-color 180ms var(--ease);
 }
 
 .app-window-shell::before,
@@ -72,18 +283,13 @@ body {
 
 .app-window-shell::before {
   opacity: 0;
-  background:
-    radial-gradient(900px 420px at 15% 0%, rgba(20, 184, 166, 0.12), transparent 62%),
-    radial-gradient(800px 420px at 100% 100%, rgba(14, 165, 233, 0.12), transparent 62%);
-  transition: opacity 280ms ease;
+  background: radial-gradient(800px 360px at 50% -10%, rgba(59, 130, 246, 0.08), transparent 65%);
+  transition: opacity 180ms var(--ease);
 }
 
 .app-window-shell.app-incognito-mode {
-  border-color: rgba(99, 102, 241, 0.35);
-  box-shadow:
-    0 18px 42px rgba(15, 23, 42, 0.38),
-    0 0 0 1px rgba(99, 102, 241, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow);
 }
 
 .app-window-shell.app-incognito-mode::before {
@@ -91,38 +297,39 @@ body {
 }
 
 .app-window-shell.app-window-shell-meeting {
-  width: 920px;
+  /* Was a fixed 920px: the overlay could not shrink with the window and got clipped.
+     The preferred 920px now comes from App.tsx's per-view window width instead. */
+  width: 100%;
   min-height: auto;
-  background: linear-gradient(180deg, rgba(18, 26, 44, 0.24), rgba(16, 24, 40, 0.2));
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  outline: 1px solid rgba(148, 163, 184, 0.38);
-  box-shadow:
-    0 22px 48px rgba(15, 23, 42, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  color: var(--glass-text);
+  background: var(--glass-0);
+  border: 1px solid var(--glass-border-strong);
+  outline: 1px solid rgba(0, 0, 0, 0.35);
+  outline-offset: 0;
+  box-shadow: var(--shadow);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
 }
 
 .app-window-shell.app-window-shell-meeting::before {
-  opacity: 0.78;
+  opacity: 0;
 }
 
-.app-window-shell.app-window-shell-meeting .app-global-nav {
-  background: linear-gradient(180deg, rgba(241, 246, 255, 0.26), rgba(228, 238, 252, 0.2));
-  border-bottom-color: rgba(203, 213, 225, 0.34);
+.app-window-shell.app-window-shell-meeting.app-incognito-mode {
+  border-color: var(--accent-border);
 }
 
 .app-window-shell.app-incognito-animating::after {
   background: linear-gradient(
     115deg,
     transparent 0%,
-    rgba(56, 189, 248, 0.16) 36%,
-    rgba(99, 102, 241, 0.2) 50%,
-    rgba(45, 212, 191, 0.16) 64%,
+    rgba(96, 165, 250, 0.1) 40%,
+    rgba(96, 165, 250, 0.16) 50%,
+    rgba(96, 165, 250, 0.1) 60%,
     transparent 100%
   );
   transform: translateX(-115%);
-  animation: appIncognitoSweep 680ms cubic-bezier(0.2, 0.75, 0.2, 1);
+  animation: appIncognitoSweep 680ms var(--ease);
 }
 
 .app-auth-layout {
@@ -155,21 +362,21 @@ body {
   width: 100%;
 }
 
+/* ==========================================================================
+   GLOBAL NAV
+   ========================================================================== */
+
 .app-global-nav {
   position: sticky;
   top: 0;
   z-index: 70;
-  border-bottom: 1px solid rgba(203, 213, 225, 0.75);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(247, 251, 255, 0.88));
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transition: background 260ms ease, border-color 260ms ease, box-shadow 260ms ease;
+  border-bottom: 1px solid var(--chrome-border);
+  background: rgba(250, 251, 253, 0.9);
+  transition: background-color 180ms var(--ease), border-color 180ms var(--ease);
 }
 
 .app-global-nav.is-incognito {
-  border-bottom-color: rgba(129, 140, 248, 0.42);
-  background: linear-gradient(180deg, rgba(246, 248, 255, 0.94), rgba(238, 246, 255, 0.88));
-  box-shadow: inset 0 -1px 0 rgba(129, 140, 248, 0.24);
+  border-bottom-color: var(--accent-border);
 }
 
 .app-global-drag-strip {
@@ -177,27 +384,39 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 14px 2px;
+  padding: 6px 16px 0;
 }
 
 .app-global-drag-label {
-  border: 1px solid #c9d6ec;
-  border-radius: 999px;
-  padding: 3px 20px;
-  background: linear-gradient(180deg, #f7fbff, #ecf3ff);
-  color: #60708b;
+  border-radius: var(--radius-pill);
+  padding: 2px 12px;
+  background: transparent;
+  color: var(--chrome-text-3);
   font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.app-global-drag-label::before {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  height: 3px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  opacity: 0.45;
 }
 
 .app-global-nav-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 8px 14px 10px;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-3);
   -webkit-app-region: drag;
 }
 
@@ -209,60 +428,60 @@ body {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
-  border: 1px solid #d8e3f3;
-  border-radius: 12px;
-  padding: 6px 8px;
-  background: linear-gradient(180deg, #ffffff, #f7fbff);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  gap: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+  background: transparent;
 }
 
 .app-global-user-avatar {
   display: flex;
-  height: 30px;
-  width: 30px;
+  flex-shrink: 0;
+  height: 28px;
+  width: 28px;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #2563eb, #0ea5e9);
-  color: white;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .app-global-user-meta {
   min-width: 0;
+  line-height: var(--lh-tight);
 }
 
 .app-global-user-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--chrome-text);
 }
 
 .app-global-user-email {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-top: 1px;
-  font-size: 10px;
-  color: #64748b;
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  color: var(--chrome-text-3);
 }
 
 .app-global-tabs {
   display: inline-flex;
   align-items: center;
   justify-self: center;
-  gap: 8px;
-  border: 1px solid #d8e3f3;
-  border-radius: 12px;
-  padding: 5px;
-  background: linear-gradient(180deg, #ffffff, #f6fafe);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  gap: 2px;
+  border: 1px solid var(--chrome-border);
+  border-radius: calc(var(--radius-control) + 4px);
+  padding: 3px;
+  background: var(--chrome-2);
 }
 
 .app-global-tab {
@@ -270,197 +489,292 @@ body {
   align-items: center;
   gap: 6px;
   border: 1px solid transparent;
-  border-radius: 9px;
-  padding: 7px 10px;
+  border-radius: var(--radius-control);
+  padding: 6px 12px;
   background: transparent;
-  color: #475569;
-  font-size: 11px;
-  font-weight: 700;
+  color: var(--chrome-text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
   line-height: 1;
-  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease, transform 180ms ease;
 }
 
 .app-global-tab:hover {
-  transform: translateY(-1px);
-  border-color: #d4ddee;
-  background: #f7fbff;
-  color: #1e293b;
+  background: var(--chrome-hover);
+  color: var(--chrome-text);
 }
 
 .app-global-tab.is-active {
-  border-color: rgba(37, 99, 235, 0.36);
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.12), rgba(14, 165, 233, 0.14));
-  color: #1d4ed8;
+  border-color: var(--chrome-border);
+  background: #ffffff;
+  color: var(--chrome-text);
+}
+
+.app-global-tab.is-active svg {
+  color: var(--accent);
 }
 
 .app-global-actions {
   display: flex;
   justify-self: end;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .app-incognito-toggle {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  border: 1px solid #cdd9ec;
-  border-radius: 10px;
-  padding: 6px 9px;
-  background: linear-gradient(180deg, #ffffff, #f2f7ff);
-  color: #334155;
-  font-size: 11px;
-  font-weight: 700;
-  transition: border-color 220ms ease, background-color 220ms ease, box-shadow 220ms ease, transform 180ms ease;
+  gap: var(--space-2);
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: var(--radius-control);
+  padding: 5px 10px 5px 6px;
+  background: var(--chrome-1);
+  color: var(--chrome-text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
 }
 
 .app-incognito-toggle:hover {
-  transform: translateY(-1px);
-  border-color: #b6c8e8;
+  border-color: rgba(15, 23, 42, 0.24);
+  color: var(--chrome-text);
 }
 
 .app-incognito-toggle:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: wait;
 }
 
 .app-incognito-toggle[data-enabled="true"] {
-  border-color: rgba(79, 70, 229, 0.36);
-  background: linear-gradient(135deg, rgba(79, 70, 229, 0.12), rgba(45, 212, 191, 0.2));
-  box-shadow: 0 8px 18px rgba(79, 70, 229, 0.2);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .app-incognito-track {
   position: relative;
   display: inline-flex;
-  height: 20px;
-  width: 38px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #d1d9e8, #c5d2e7);
-  transition: background-color 220ms ease;
+  height: 18px;
+  width: 32px;
+  border-radius: var(--radius-pill);
+  background: rgba(100, 116, 139, 0.35);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .app-incognito-toggle[data-enabled="true"] .app-incognito-track {
-  background: linear-gradient(135deg, #4f46e5, #06b6d4);
+  background: var(--accent);
 }
 
 .app-incognito-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  height: 16px;
-  width: 16px;
-  border-radius: 999px;
+  height: 14px;
+  width: 14px;
+  border-radius: var(--radius-pill);
   background: #fff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.3);
+  transition: transform 180ms var(--ease);
 }
 
 .app-incognito-toggle[data-enabled="true"] .app-incognito-thumb {
-  transform: translateX(18px);
+  transform: translateX(14px);
 }
 
 .app-incognito-text {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .app-incognito-toggle[data-enabled="true"] .app-incognito-text {
-  color: #312e81;
+  color: var(--accent-text);
 }
 
+/* Nav on the dark meeting overlay */
+.app-window-shell.app-window-shell-meeting .app-global-nav {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom-color: var(--glass-border);
+}
+
+.app-window-shell-meeting .app-global-drag-label,
+.app-window-shell-meeting .app-global-user-email {
+  color: var(--glass-text-3);
+}
+
+.app-window-shell-meeting .app-global-user-name {
+  color: var(--glass-text);
+}
+
+.app-window-shell-meeting .app-global-user-avatar {
+  background: rgba(96, 165, 250, 0.18);
+  color: var(--accent-text-on-dark);
+}
+
+.app-window-shell-meeting .app-global-tabs {
+  border-color: var(--glass-border);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.app-window-shell-meeting .app-global-tab {
+  color: var(--glass-text-2);
+}
+
+.app-window-shell-meeting .app-global-tab:hover {
+  background: var(--glass-hover);
+  color: var(--glass-text);
+}
+
+.app-window-shell-meeting .app-global-tab.is-active {
+  border-color: var(--glass-border-strong);
+  background: var(--glass-active);
+  color: var(--glass-text);
+  box-shadow: none;
+}
+
+.app-window-shell-meeting .app-global-tab.is-active svg {
+  color: var(--accent-text-on-dark);
+}
+
+.app-window-shell-meeting .app-incognito-toggle {
+  border-color: var(--glass-border-strong);
+  background: var(--glass-2);
+  color: var(--glass-text-2);
+}
+
+.app-window-shell-meeting .app-incognito-toggle:hover {
+  background: var(--glass-hover);
+  color: var(--glass-text);
+}
+
+.app-window-shell-meeting .app-incognito-toggle[data-enabled="true"],
+.app-window-shell-meeting .app-incognito-toggle[data-enabled="true"] .app-incognito-text {
+  border-color: rgba(96, 165, 250, 0.4);
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--accent-text-on-dark);
+}
+
+.app-window-shell-meeting .app-incognito-track {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.app-window-shell-meeting .app-incognito-toggle[data-enabled="true"] .app-incognito-track {
+  background: var(--accent);
+}
+
+/* ==========================================================================
+   SHARED PRIMITIVES (cards, buttons, rows)
+   ========================================================================== */
+
 .app-surface-card {
-  border: 1px solid var(--app-border);
-  background: linear-gradient(180deg, var(--app-card), var(--app-card-soft));
-  box-shadow: var(--app-shadow-md);
-  transition: transform 220ms ease, box-shadow 220ms ease, border-color 220ms ease;
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-card);
+  background: var(--chrome-1);
+  transition: border-color var(--dur) var(--ease);
 }
 
 .app-surface-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--app-border-strong);
-  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.18);
+  border-color: var(--chrome-border-strong);
 }
 
 .app-drag-pill {
-  border: 1px solid #c8d5ea;
-  background: linear-gradient(180deg, #f9fbff, #eef3fb);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 1px dashed var(--chrome-border-strong);
+  background: transparent;
+  box-shadow: none;
 }
 
 .app-btn {
-  border-radius: 10px;
-  font-weight: 700;
-  transition: transform 150ms ease, box-shadow 180ms ease, background-color 180ms ease, border-color 180ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+  line-height: 1.2;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform var(--dur-fast) var(--ease);
 }
 
-.app-btn:hover {
-  transform: translateY(-1px);
+.app-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
-.app-btn:active {
-  transform: translateY(0);
+.app-btn:disabled {
+  opacity: 0.5;
+  box-shadow: none;
 }
 
 .app-btn-primary {
-  border: 1px solid #1f5ddb;
-  background: linear-gradient(135deg, #2b6cff, #2563eb 55%, #1d4ed8);
+  border: 1px solid var(--accent-strong);
+  background: var(--accent-strong);
   color: #ffffff;
-  box-shadow: 0 10px 20px rgba(37, 99, 235, 0.24);
 }
 
-.app-btn-primary:hover {
-  box-shadow: 0 14px 24px rgba(37, 99, 235, 0.32);
+.app-btn-primary:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
 }
 
 .app-btn-secondary {
-  border: 1px solid #c8d5ea;
-  background: linear-gradient(180deg, #ffffff, #f5f8fe);
-  color: #334155;
+  border: 1px solid var(--chrome-border-strong);
+  background: var(--chrome-1);
+  color: var(--chrome-text-2);
+}
+
+.app-btn-secondary:hover:not(:disabled) {
+  border-color: rgba(15, 23, 42, 0.24);
+  background: #ffffff;
+  color: var(--chrome-text);
 }
 
 .app-btn-danger {
-  border: 1px solid #ef4444;
-  background: linear-gradient(135deg, #f87171, #ef4444 60%, #dc2626);
+  border: 1px solid #dc2626;
+  background: #dc2626;
   color: #fff;
-  box-shadow: 0 10px 20px rgba(239, 68, 68, 0.22);
 }
 
-.app-btn-danger:hover {
-  box-shadow: 0 14px 24px rgba(239, 68, 68, 0.3);
+.app-btn-danger:hover:not(:disabled) {
+  border-color: #b91c1c;
+  background: #b91c1c;
 }
 
 .app-list-row {
   border: 1px solid transparent;
-  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 
 .app-list-row:hover {
-  border-color: #d7e3f7;
-  background: #f8fbff;
-  transform: translateX(2px);
+  background: var(--chrome-hover);
 }
 
+/* ==========================================================================
+   COMMAND BAR
+   ========================================================================== */
+
 .queue-command-bar {
-  animation: appSlideDown 300ms cubic-bezier(0.2, 0.9, 0.2, 1);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  box-shadow:
-    0 8px 24px rgba(15, 23, 42, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  animation: appSlideDown 200ms var(--ease);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--shadow);
 }
 
 .queue-command-bar.queue-command-bar--light {
-  border-color: rgba(148, 163, 184, 0.45);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(238, 244, 252, 0.92));
-  box-shadow:
-    0 10px 26px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  border-color: var(--chrome-border-strong);
+  background: rgba(250, 251, 253, 0.94);
+  box-shadow: var(--shadow);
 }
 
+.queue-command-bar.queue-command-bar--light::before {
+  display: none;
+}
+
+/* ==========================================================================
+   MEETING MODE — shells
+   ========================================================================== */
+
 .meeting-mode-shell {
-  animation: appScaleFade 280ms cubic-bezier(0.2, 0.85, 0.2, 1);
+  animation: appScaleFade 200ms var(--ease);
 }
 
 .meeting-mode-shell button {
@@ -471,542 +785,1074 @@ body {
   cursor: not-allowed !important;
 }
 
+/* Setup screen: light chrome, near-opaque for legibility over any app */
 .meeting-mode-start {
-  border: 1px solid #cddbf1;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(246, 250, 255, 0.96));
-  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.16);
-}
-
-.meeting-mode-live {
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  background:
-    radial-gradient(120% 120% at 0% 0%, rgba(14, 165, 233, 0.22), transparent 42%),
-    radial-gradient(120% 120% at 100% 100%, rgba(37, 99, 235, 0.24), transparent 45%),
-    rgba(15, 23, 42, 0.62);
-  box-shadow: 0 22px 48px rgba(2, 6, 23, 0.45);
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: var(--radius-shell);
+  background: var(--chrome-1);
+  box-shadow: var(--shadow);
 }
 
 .meeting-overlay-page .meeting-mode-start {
-  border-color: rgba(191, 219, 254, 0.52);
-  background:
-    radial-gradient(130% 130% at 0% 0%, rgba(56, 189, 248, 0.17), transparent 45%),
-    radial-gradient(130% 130% at 100% 100%, rgba(129, 140, 248, 0.18), transparent 44%),
-    rgba(241, 245, 255, 0.32);
-  box-shadow:
-    0 18px 38px rgba(15, 23, 42, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.48);
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(248, 250, 252, 0.97);
+  box-shadow: var(--shadow);
+}
+
+.meeting-mode-start select,
+.meeting-mode-start input[type="text"],
+.meeting-mode-start input[type="number"] {
+  border-radius: var(--radius-control);
+  border-color: var(--chrome-border-strong);
+}
+
+.meeting-mode-start select:focus,
+.meeting-mode-start input[type="text"]:focus,
+.meeting-mode-start input[type="number"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Live screen: dark glass */
+.meeting-mode-live {
+  color: var(--glass-text);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-shell);
+  background: var(--glass-0);
+  box-shadow: var(--shadow);
 }
 
 .meeting-overlay-page .meeting-mode-live {
-  border-color: rgba(219, 234, 254, 0.42);
-  background:
-    radial-gradient(130% 130% at 0% 0%, rgba(14, 165, 233, 0.18), transparent 40%),
-    radial-gradient(130% 130% at 100% 100%, rgba(99, 102, 241, 0.2), transparent 42%),
-    rgba(15, 23, 42, 0.36);
-  box-shadow:
-    0 18px 38px rgba(15, 23, 42, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(16px) saturate(130%);
-  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  /* The window shell already tints and blurs; keep this layer light */
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 
 .meeting-section {
-  border: 1px solid #d2dded;
-  background: #f8fbff;
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-card);
+  background: var(--chrome-2);
 }
 
 .meeting-overlay-page .meeting-section {
-  border-color: rgba(191, 219, 254, 0.42);
-  background: rgba(248, 251, 255, 0.46);
-  backdrop-filter: blur(10px) saturate(120%);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  border-color: var(--chrome-border);
+  background: rgba(241, 245, 249, 0.85);
 }
 
-.meeting-overlay-page .meeting-scroll-panel {
-  border-color: rgba(191, 219, 254, 0.32);
-  background: rgba(15, 23, 42, 0.34);
-}
+/* ==========================================================================
+   MEETING MODE — panels (transcript + answers)
+   ========================================================================== */
 
 .meeting-scroll-panel {
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 10px 24px rgba(15, 23, 42, 0.14);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-1);
+  box-shadow: none;
+  scroll-behavior: smooth;
 }
 
 .meeting-overlay-page .meeting-scroll-panel {
-  backdrop-filter: blur(10px) saturate(130%);
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  border-color: var(--glass-border);
+  background: var(--glass-1);
 }
 
-.meeting-answer-panel {
-  color: rgba(241, 245, 249, 0.94);
-  border-color: rgba(191, 219, 254, 0.16);
-  background:
-    radial-gradient(130% 135% at 0% 0%, rgba(56, 189, 248, 0.16), transparent 42%),
-    radial-gradient(130% 140% at 100% 100%, rgba(99, 102, 241, 0.18), transparent 44%),
-    linear-gradient(180deg, rgba(7, 12, 25, 0.72), rgba(9, 15, 28, 0.56));
-  box-shadow:
-    0 20px 44px rgba(2, 6, 23, 0.46),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-}
-
+.meeting-answer-panel,
 .meeting-transcript-panel {
-  color: rgba(241, 245, 249, 0.94);
-  border-color: rgba(191, 219, 254, 0.16);
-  background:
-    radial-gradient(130% 135% at 0% 0%, rgba(56, 189, 248, 0.12), transparent 42%),
-    radial-gradient(130% 140% at 100% 100%, rgba(59, 130, 246, 0.14), transparent 44%),
-    linear-gradient(180deg, rgba(7, 12, 25, 0.68), rgba(9, 15, 28, 0.54));
-  box-shadow:
-    0 20px 44px rgba(2, 6, 23, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  color: var(--glass-text);
+  border-color: var(--glass-border);
+  background: var(--glass-1);
+  box-shadow: none;
 }
 
-.meeting-transcript-title {
-  color: #f8fbff;
-  text-shadow: 0 1px 12px rgba(15, 23, 42, 0.42);
+.meeting-transcript-title,
+.meeting-answer-title {
+  color: var(--glass-text);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-shadow: none;
 }
 
 .meeting-transcript-count,
-.meeting-transcript-time {
-  color: rgba(191, 219, 254, 0.58);
+.meeting-transcript-time,
+.meeting-answer-count,
+.meeting-answer-time {
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
-.meeting-transcript-empty {
-  color: rgba(226, 232, 240, 0.78);
+.meeting-transcript-time,
+.meeting-answer-time {
+  font-family: var(--font-mono);
 }
 
-.meeting-transcript-empty-icon {
-  opacity: 0.42;
+/* Empty states */
+.meeting-transcript-empty,
+.meeting-answer-empty {
+  color: var(--glass-text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-body);
 }
 
+.meeting-transcript-empty-icon,
+.meeting-answer-empty-icon {
+  color: var(--glass-text-3);
+  opacity: 0.6;
+}
+
+.meeting-answer-empty-subtext {
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
+  max-width: 36ch;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Transcript lines */
 .meeting-transcript-card {
-  border: 1px solid rgba(191, 219, 254, 0.14);
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.56), rgba(15, 23, 42, 0.38));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 24px rgba(2, 6, 23, 0.14);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--glass-2);
+  box-shadow: none;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+
+.meeting-transcript-card:hover {
+  border-color: var(--glass-border);
 }
 
 .meeting-transcript-speaker {
-  color: #93c5fd;
+  color: var(--accent-text-on-dark);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .meeting-transcript-text {
-  color: rgba(248, 250, 252, 0.96);
+  color: var(--glass-text);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
 }
 
 .meeting-transcript-live {
-  border: 1px solid rgba(96, 165, 250, 0.18);
-  background: linear-gradient(180deg, rgba(37, 99, 235, 0.16), rgba(15, 23, 42, 0.22));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px dashed rgba(96, 165, 250, 0.3);
+  border-radius: var(--radius-control);
+  background: rgba(59, 130, 246, 0.06);
+  box-shadow: none;
 }
 
 .meeting-transcript-live-dot {
-  background: #60a5fa;
+  background: var(--accent);
 }
 
 .meeting-transcript-live-label {
-  color: rgba(191, 219, 254, 0.92);
+  color: var(--accent-text-on-dark);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.04em;
 }
 
 .meeting-transcript-live-text {
-  color: rgba(239, 246, 255, 0.92);
+  color: var(--glass-text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
 }
 
-.meeting-answer-title {
-  color: #f8fbff;
-  text-shadow: 0 1px 12px rgba(15, 23, 42, 0.42);
-}
+/* ==========================================================================
+   MEETING MODE — answer toolbar & controls
+   ========================================================================== */
 
 .meeting-answer-toolbar {
-  row-gap: 8px;
+  row-gap: var(--space-2);
 }
 
+/* Segmented control */
 .meeting-answer-mode-toggle {
-  border: 1px solid rgba(191, 219, 254, 0.14);
-  background: rgba(15, 23, 42, 0.38);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 10px 18px rgba(2, 6, 23, 0.24);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  background: rgba(0, 0, 0, 0.25);
+  box-shadow: none;
 }
 
 .meeting-answer-mode-button {
-  color: rgba(226, 232, 240, 0.78);
+  border-radius: 6px;
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
   cursor: default;
 }
 
 .meeting-answer-mode-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: var(--glass-hover);
+  color: var(--glass-text);
 }
 
-.meeting-answer-mode-button.is-active {
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.88), rgba(96, 165, 250, 0.74));
-  color: #ffffff;
-  box-shadow:
-    0 8px 18px rgba(37, 99, 235, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+.meeting-answer-mode-button.is-active,
+.meeting-answer-mode-button.is-active:hover:not(:disabled) {
+  background: var(--glass-active);
+  color: var(--glass-text);
+  box-shadow: inset 0 0 0 1px var(--glass-border-strong);
 }
 
+.meeting-answer-mode-button:disabled {
+  opacity: 0.45;
+}
+
+/* Toolbar buttons: neutral ghost by default */
 .meeting-answer-action-button {
-  border-color: rgba(191, 219, 254, 0.16);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fbff;
+  border-color: var(--glass-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--glass-2);
+  color: var(--glass-text);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
   cursor: default;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 10px 22px rgba(2, 6, 23, 0.2);
+  box-shadow: none;
 }
 
 .meeting-answer-action-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--glass-hover);
 }
 
+/* Primary action ("record question") uses the single accent */
 .meeting-answer-action-button.is-manual {
-  border-color: rgba(110, 231, 183, 0.24);
-  background: linear-gradient(135deg, rgba(5, 150, 105, 0.3), rgba(13, 148, 136, 0.22));
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(59, 130, 246, 0.22);
+  color: #e0edff;
+}
+
+.meeting-answer-action-button.is-manual:hover:not(:disabled) {
+  border-color: rgba(96, 165, 250, 0.6);
+  background: rgba(59, 130, 246, 0.32);
 }
 
 .meeting-answer-action-button.is-recording {
-  border-color: rgba(251, 113, 133, 0.28);
-  background: linear-gradient(135deg, rgba(225, 29, 72, 0.34), rgba(251, 113, 133, 0.24));
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.2);
+  color: #ffe4e6;
 }
 
-.meeting-answer-action-button.is-disabled,
-.meeting-answer-action-button:disabled {
-  border-color: rgba(148, 163, 184, 0.14);
-  background: rgba(148, 163, 184, 0.12);
-  color: rgba(203, 213, 225, 0.46);
-  box-shadow: none;
+.meeting-answer-action-button.is-recording:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.3);
 }
 
 .meeting-answer-screen-button {
-  border-color: rgba(129, 140, 248, 0.2);
-  background: linear-gradient(135deg, rgba(79, 70, 229, 0.34), rgba(59, 130, 246, 0.22));
+  border-color: var(--glass-border-strong);
+  background: var(--glass-2);
 }
 
 .meeting-answer-clear-button {
-  border-color: rgba(251, 146, 60, 0.24);
-  background: linear-gradient(135deg, rgba(234, 88, 12, 0.28), rgba(190, 24, 93, 0.18));
+  border-color: var(--glass-border);
+  background: transparent;
+  color: var(--glass-text-2);
 }
 
-.meeting-answer-count {
-  color: rgba(226, 232, 240, 0.66);
+.meeting-answer-clear-button:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger-on-dark);
 }
 
-.meeting-answer-callout {
-  border: 1px solid rgba(110, 231, 183, 0.22);
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.16), rgba(15, 23, 42, 0.18));
-  color: rgba(236, 253, 245, 0.96);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.meeting-answer-callout.is-recording {
-  border-color: rgba(251, 113, 133, 0.24);
-  background: linear-gradient(180deg, rgba(225, 29, 72, 0.18), rgba(15, 23, 42, 0.22));
-}
-
-.meeting-answer-callout.is-processing {
-  border-color: rgba(250, 204, 21, 0.24);
-  background: linear-gradient(180deg, rgba(202, 138, 4, 0.18), rgba(15, 23, 42, 0.22));
-  color: rgba(254, 249, 195, 0.96);
-}
-
-.meeting-answer-callout.has-preview {
-  border-color: rgba(96, 165, 250, 0.24);
-  background: linear-gradient(180deg, rgba(37, 99, 235, 0.16), rgba(15, 23, 42, 0.2));
-}
-
-.meeting-answer-input {
-  border: 1px solid rgba(191, 219, 254, 0.16);
-  background: rgba(6, 11, 23, 0.62);
-  color: #f8fbff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 10px 22px rgba(2, 6, 23, 0.18);
-}
-
-.meeting-answer-input::placeholder {
-  color: rgba(191, 219, 254, 0.46);
-}
-
-.meeting-answer-input:focus {
-  border-color: rgba(96, 165, 250, 0.4);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 0 3px rgba(59, 130, 246, 0.14),
-    0 12px 24px rgba(2, 6, 23, 0.24);
-}
-
-.meeting-answer-input:disabled {
-  background: rgba(71, 85, 105, 0.26);
-  color: rgba(226, 232, 240, 0.5);
-}
-
-.meeting-answer-send {
-  border: 1px solid rgba(96, 165, 250, 0.22);
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.6), rgba(14, 165, 233, 0.38));
-  color: #ffffff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 10px 22px rgba(2, 6, 23, 0.22);
-}
-
-.meeting-answer-send:hover:not(:disabled) {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.72), rgba(56, 189, 248, 0.46));
-}
-
-.meeting-answer-send:disabled {
-  border-color: rgba(148, 163, 184, 0.14);
-  background: rgba(148, 163, 184, 0.14);
-  color: rgba(226, 232, 240, 0.46);
+.meeting-answer-action-button.is-disabled,
+.meeting-answer-action-button:disabled,
+.meeting-answer-action-button.is-disabled:hover {
+  border-color: var(--glass-border);
+  background: transparent;
+  color: var(--glass-text-3);
+  opacity: 0.6;
   box-shadow: none;
 }
 
-.meeting-answer-empty {
-  color: rgba(226, 232, 240, 0.78);
+/* Callouts: neutral surface + colored left rule */
+.meeting-answer-callout {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  background: var(--glass-2);
+  color: var(--glass-text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-body);
+  box-shadow: inset 2px 0 0 var(--success);
 }
 
-.meeting-answer-empty-icon {
-  opacity: 0.52;
+.meeting-answer-callout > .font-semibold,
+.meeting-answer-callout strong {
+  color: var(--glass-text);
 }
 
-.meeting-answer-empty-subtext {
-  color: rgba(191, 219, 254, 0.58);
+.meeting-answer-callout.is-recording {
+  border-color: var(--glass-border);
+  background: rgba(239, 68, 68, 0.07);
+  box-shadow: inset 2px 0 0 var(--danger);
 }
+
+.meeting-answer-callout.is-processing {
+  border-color: var(--glass-border);
+  background: rgba(245, 158, 11, 0.07);
+  color: var(--glass-text-2);
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
+.meeting-answer-callout.has-preview {
+  border-color: var(--glass-border);
+  background: rgba(59, 130, 246, 0.07);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Ask input + send */
+.meeting-answer-input {
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-control);
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--glass-text);
+  font-size: var(--fs-sm);
+  box-shadow: none;
+}
+
+.meeting-answer-input::placeholder {
+  color: var(--glass-text-3);
+}
+
+.meeting-answer-input:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.meeting-answer-input:focus {
+  border-color: rgba(96, 165, 250, 0.6);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.meeting-answer-input:disabled {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--glass-text-3);
+}
+
+.meeting-answer-send {
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius-control);
+  background: var(--accent-strong);
+  color: #ffffff;
+  font-size: var(--fs-xs);
+  box-shadow: none;
+}
+
+.meeting-answer-send:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.meeting-answer-send:disabled {
+  border-color: var(--glass-border);
+  background: var(--glass-2);
+  color: var(--glass-text-3);
+  box-shadow: none;
+}
+
+/* ==========================================================================
+   MEETING MODE — answer card (the hero)
+   ========================================================================== */
 
 .meeting-answer-card {
-  border: 1px solid rgba(191, 219, 254, 0.14);
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.56), rgba(15, 23, 42, 0.4));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 24px rgba(2, 6, 23, 0.16);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) !important;
+  background: var(--glass-2);
+  box-shadow: none;
+  transition: border-color var(--dur) var(--ease);
+}
+
+.meeting-answer-card:hover {
+  border-color: var(--glass-border-strong);
 }
 
 .meeting-answer-card-label {
-  color: #93c5fd;
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.meeting-answer-time,
+.meeting-answer-question {
+  color: var(--glass-text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: var(--lh-body);
+  max-width: 72ch;
+}
+
+.meeting-answer-rendered {
+  max-width: 72ch;
+}
+
+.meeting-answer-response {
+  color: var(--glass-text);
+  font-size: var(--fs-md);
+  line-height: 1.65;
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+
 .meeting-answer-metadata,
 .meeting-answer-inline-note {
-  color: rgba(191, 219, 254, 0.58);
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
+  line-height: var(--lh-body);
 }
 
-.meeting-answer-question,
-.meeting-answer-response {
-  color: rgba(248, 250, 252, 0.96);
-}
-
+/* Badges: neutral pill + small colored dot carries meaning */
 .meeting-answer-badge {
-  color: #f8fbff;
-  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: var(--space-1);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px !important;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--glass-text-2);
+  font-size: var(--fs-2xs) !important;
+  font-weight: 500 !important;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
-.meeting-answer-badge.is-confidence {
-  border-color: rgba(96, 165, 250, 0.2);
-  background: rgba(37, 99, 235, 0.22);
+.meeting-answer-badge::before {
+  content: "";
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-text-3);
 }
 
-.meeting-answer-badge.is-quality {
-  border-color: rgba(110, 231, 183, 0.22);
-  background: rgba(5, 150, 105, 0.2);
+.meeting-answer-badge.is-confidence::before {
+  background: var(--info);
 }
 
-.meeting-answer-badge.is-stage {
-  border-color: rgba(129, 140, 248, 0.24);
-  background: rgba(79, 70, 229, 0.22);
+.meeting-answer-badge.is-quality::before {
+  background: var(--success);
+}
+
+.meeting-answer-badge.is-stage::before {
+  background: var(--accent);
 }
 
 .meeting-answer-badge.is-refining {
-  border-color: rgba(253, 224, 71, 0.24);
-  background: rgba(202, 138, 4, 0.22);
+  color: var(--warning-on-dark);
 }
 
-.meeting-answer-badge.is-intent {
-  border-color: rgba(96, 165, 250, 0.16);
-  background: rgba(14, 165, 233, 0.14);
+.meeting-answer-badge.is-refining::before {
+  background: var(--warning);
 }
 
-.meeting-answer-badge.is-language {
-  border-color: rgba(196, 181, 253, 0.2);
-  background: rgba(109, 40, 217, 0.18);
+/* Only transient "refining" state loops; it disappears when done */
+@media (prefers-reduced-motion: no-preference) {
+  .meeting-answer-badge.is-refining::before {
+    animation: meetingDotPulse 1.4s ease-in-out infinite;
+  }
 }
 
-.meeting-answer-badge.is-framework {
-  border-color: rgba(251, 191, 36, 0.2);
-  background: rgba(180, 83, 9, 0.2);
+.meeting-answer-badge.is-intent::before,
+.meeting-answer-badge.is-language::before,
+.meeting-answer-badge.is-framework::before {
+  background: var(--glass-text-3);
 }
 
+/* Status lines */
 .meeting-answer-status {
-  color: rgba(226, 232, 240, 0.7);
+  color: var(--glass-text-2);
+  font-size: var(--fs-xs);
 }
 
 .meeting-answer-status.is-error,
 .meeting-answer-deepdive-status.is-error {
-  color: #fda4af;
+  color: var(--danger-on-dark);
 }
 
+/* Secondary content blocks inside a card */
 .meeting-answer-expand-panel,
 .meeting-answer-understanding {
-  border: 1px solid rgba(191, 219, 254, 0.12);
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(226, 232, 240, 0.86);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3) !important;
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--glass-text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-body);
 }
 
 .meeting-answer-expand-title {
-  color: rgba(248, 250, 252, 0.94);
+  color: var(--glass-text);
+  font-size: var(--fs-xs);
 }
 
 .meeting-answer-expand-button {
-  border-color: rgba(191, 219, 254, 0.16);
-  background: rgba(15, 23, 42, 0.42);
-  color: rgba(241, 245, 249, 0.9);
+  border-color: var(--glass-border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--glass-text-2);
+  font-weight: 500;
 }
 
 .meeting-answer-expand-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: var(--glass-hover);
+  color: var(--glass-text);
 }
 
 .meeting-answer-expand-button.is-disabled,
 .meeting-answer-expand-button:disabled {
-  border-color: rgba(148, 163, 184, 0.14);
-  background: rgba(148, 163, 184, 0.12);
-  color: rgba(226, 232, 240, 0.44);
+  border-color: var(--glass-border);
+  background: transparent;
+  color: var(--glass-text-3);
+  opacity: 0.6;
 }
 
 .meeting-answer-deepdive {
-  border: 1px solid rgba(253, 224, 71, 0.16);
-  background: linear-gradient(180deg, rgba(202, 138, 4, 0.14), rgba(15, 23, 42, 0.22));
-  color: rgba(255, 251, 235, 0.94);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3) !important;
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--glass-text-2);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.meeting-answer-deepdive-title,
-.meeting-answer-deepdive-prompt,
+.meeting-answer-deepdive-title {
+  color: var(--glass-text);
+}
+
+.meeting-answer-deepdive-prompt {
+  color: var(--accent-text-on-dark);
+}
+
 .meeting-answer-deepdive-status {
-  color: rgba(254, 240, 138, 0.92);
+  color: var(--glass-text-3);
 }
 
 .meeting-answer-deepdive-item {
-  border: 1px solid rgba(254, 240, 138, 0.14);
-  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  background: var(--glass-2);
 }
 
 .meeting-answer-deepdive-response {
-  color: rgba(255, 251, 235, 0.92);
+  color: var(--glass-text);
+  line-height: var(--lh-body);
 }
 
+/* ==========================================================================
+   MEETING MODE — live header, composer, follow-up thread
+   ========================================================================== */
+
+.meeting-chip {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-2);
+  color: var(--glass-text);
+}
+
+.meeting-chip.is-button:hover {
+  background: var(--glass-hover);
+  border-color: var(--glass-border-strong);
+}
+
+/* Model picker: an in-window dropdown (a native <select> menu escapes the window on macOS). */
+.model-picker {
+  position: relative;
+  min-width: 0;
+}
+
+.model-picker.is-chip {
+  flex-shrink: 1;
+}
+
+.model-picker-trigger {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.model-picker.is-field .model-picker-trigger {
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  color: #1e293b;
+}
+
+.model-picker.is-chip .model-picker-trigger {
+  border: 1px solid var(--glass-border);
+  border-radius: 0.375rem;
+  background: var(--glass-2);
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--glass-text);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.model-picker.is-chip .model-picker-trigger:hover {
+  background: var(--glass-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.model-picker-trigger:focus-visible {
+  outline: 2px solid rgba(96, 165, 250, 0.7);
+  outline-offset: 1px;
+}
+
+.model-picker-value {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-picker.is-chip .model-picker-value {
+  max-width: 150px;
+}
+
+.model-picker-caret {
+  height: 0.875rem;
+  width: 0.875rem;
+  flex-shrink: 0;
+  opacity: 0.7;
+  transition: transform var(--dur) var(--ease);
+}
+
+.model-picker-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.model-picker-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(360px, 90vw);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 0.25rem;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: 0.625rem;
+  background: rgba(14, 19, 29, 0.97);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: var(--glass-text);
+  font-size: 0.8125rem;
+}
+
+.model-picker-group {
+  padding: 0.375rem 0.5rem 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--glass-text-3);
+}
+
+.model-picker-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.model-picker-option.is-active {
+  background: var(--glass-active);
+}
+
+.model-picker-option.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.model-picker-check {
+  margin-top: 0.125rem;
+  height: 0.875rem;
+  width: 0.875rem;
+  flex-shrink: 0;
+}
+
+.model-picker-check.is-hidden {
+  visibility: hidden;
+}
+
+.model-picker-option-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.model-picker-option-note {
+  font-size: 0.6875rem;
+  color: var(--glass-text-3);
+}
+
+.meeting-icon-button {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-2);
+  color: var(--glass-text-2);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.meeting-icon-button:hover {
+  background: var(--glass-hover);
+  color: var(--glass-text);
+}
+
+.meeting-icon-button.is-active {
+  background: var(--glass-active);
+  color: var(--glass-text);
+  border-color: var(--glass-border-strong);
+}
+
+.meeting-icon-button.is-off {
+  border-color: rgba(248, 113, 113, 0.4);
+  color: var(--danger-on-dark);
+}
+
+.meeting-end-button {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.22);
+  color: #ffe4e6;
+}
+
+.meeting-end-button:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.36);
+}
+
+.meeting-details-panel {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-1);
+  color: var(--glass-text-2);
+}
+
+.meeting-details-panel > div:first-child {
+  margin-bottom: 0;
+}
+
+.meeting-composer {
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.meeting-record-button {
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  background: rgba(59, 130, 246, 0.22);
+  color: #e0edff;
+}
+
+.meeting-record-button:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.34);
+}
+
+.meeting-record-button.is-recording {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.3);
+  color: #ffe4e6;
+  animation: meeting-record-pulse 1.4s ease-in-out infinite;
+}
+
+.meeting-record-button:disabled {
+  border-color: var(--glass-border);
+  background: transparent;
+  color: var(--glass-text-3);
+  opacity: 0.6;
+}
+
+@keyframes meeting-record-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(239, 68, 68, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meeting-record-button.is-recording { animation: none; }
+}
+
+.meeting-followup-chip {
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text-on-dark);
+}
+
+.meeting-followup-chip strong {
+  color: var(--glass-text);
+  font-weight: 600;
+}
+
+.meeting-answer-card.is-thread-active {
+  border-color: var(--accent-border);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.meeting-answer-thread {
+  border-left: 2px solid var(--accent-border);
+  padding-left: var(--space-3);
+}
+
+.meeting-answer-thread-prompt {
+  color: var(--accent-text-on-dark);
+}
+
+.meeting-answer-followup-button {
+  border-color: var(--accent-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-text-on-dark);
+}
+
+.meeting-answer-followup-button:hover,
+.meeting-answer-followup-button.is-active {
+  background: var(--accent-soft);
+  color: var(--glass-text);
+}
+
+.meeting-answer-suggestion {
+  background: transparent;
+  color: var(--glass-text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--glass-border-strong);
+  text-underline-offset: 2px;
+}
+
+.meeting-answer-suggestion:hover:not(:disabled) {
+  color: var(--glass-text);
+  background: var(--glass-hover);
+}
+
+.meeting-answer-suggestion:disabled {
+  color: var(--glass-text-3);
+}
+
+.meeting-answer-details {
+  color: var(--glass-text-3);
+}
+
+.meeting-answer-details > summary {
+  width: fit-content;
+}
+
+.meeting-answer-details > summary:hover {
+  color: var(--glass-text-2);
+}
+
+.meeting-answer-details[open] {
+  color: var(--glass-text-2);
+}
+
+/* Rich answer (shared by first answer, streaming text and "more details") */
+.rich-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rich-answer-prose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rich-answer-paragraph {
+  margin: 0;
+}
+
+.rich-answer-heading {
+  margin-top: var(--space-1);
+  color: var(--glass-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.rich-answer-list {
+  margin: 0;
+  padding-left: 1.25em;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rich-answer-list.is-ordered {
+  list-style: decimal;
+}
+
+.rich-answer-list li::marker {
+  color: var(--glass-text-3);
+}
+
+.rich-answer strong {
+  color: var(--glass-text);
+  font-weight: 600;
+}
+
+.rich-answer-inline-code {
+  border: 1px solid var(--glass-border);
+  border-radius: 4px;
+  padding: 0 4px;
+  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+/* "More details" sits inside a card, so it reads one step smaller than the main answer */
+.rich-answer.is-compact .meeting-answer-response {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+
+.is-streaming .rich-answer {
+  opacity: 0.92;
+}
+
+/* Problem card */
 .meeting-problem-card {
-  border: 1px solid rgba(191, 219, 254, 0.16);
-  background:
-    radial-gradient(120% 140% at 0% 0%, rgba(59, 130, 246, 0.16), transparent 40%),
-    linear-gradient(180deg, rgba(15, 23, 42, 0.5), rgba(15, 23, 42, 0.34));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 24px rgba(2, 6, 23, 0.18);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-2);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .meeting-problem-title {
-  color: rgba(191, 219, 254, 0.82);
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .meeting-problem-chip {
-  border: 1px solid rgba(191, 219, 254, 0.16);
-  border-radius: 999px;
-  padding: 0.15rem 0.55rem;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(241, 245, 249, 0.9);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--glass-text-2);
+  font-size: var(--fs-2xs);
 }
 
 .meeting-problem-statement {
-  color: rgba(248, 250, 252, 0.96);
+  color: var(--glass-text);
+  line-height: var(--lh-body);
 }
 
 .meeting-problem-meta {
-  color: rgba(191, 219, 254, 0.74);
+  color: var(--glass-text-3);
+  font-size: var(--fs-2xs);
 }
 
+/* Code block */
 .meeting-answer-code-shell {
   overflow: hidden;
-  border: 1px solid rgba(191, 219, 254, 0.14);
-  border-radius: 0.95rem;
-  background: rgba(2, 6, 23, 0.7);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 10px 18px rgba(2, 6, 23, 0.18);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  background: var(--code-bg);
+  box-shadow: none;
+}
+
+.meeting-answer-code-shell pre {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  font-family: var(--font-mono) !important;
+  font-size: var(--fs-xs) !important;
+  line-height: 1.6 !important;
+}
+
+.meeting-answer-code-shell pre code {
+  font-family: var(--font-mono) !important;
+}
+
+.meeting-answer-code-shell .linenumber {
+  min-width: 2.25em !important;
+  color: rgba(148, 163, 184, 0.35) !important;
+  font-style: normal !important;
 }
 
 .meeting-answer-code-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 0.85rem;
-  background: rgba(15, 23, 42, 0.68);
-  border-bottom: 1px solid rgba(191, 219, 254, 0.12);
+  gap: var(--space-3);
+  padding: 6px var(--space-2) 6px var(--space-3);
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--glass-border);
 }
 
 .meeting-answer-code-label {
-  color: rgba(191, 219, 254, 0.84);
-  font-size: 0.7rem;
-  font-weight: 700;
+  color: var(--glass-text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
+  text-transform: lowercase;
 }
 
 .meeting-answer-copy-button {
-  border: 1px solid rgba(191, 219, 254, 0.16);
-  border-radius: 999px;
-  padding: 0.2rem 0.55rem;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(241, 245, 249, 0.92);
-  font-size: 0.7rem;
-  font-weight: 700;
-  transition: background 180ms ease, border-color 180ms ease;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  padding: 2px 10px;
+  background: transparent;
+  color: var(--glass-text-2);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
 }
 
 .meeting-answer-copy-button:hover {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(191, 219, 254, 0.24);
+  border-color: var(--glass-border-strong);
+  background: var(--glass-hover);
+  color: var(--glass-text);
 }
 
+.meeting-answer-copy-button:active {
+  background: var(--glass-active);
+}
+
+/* ==========================================================================
+   MOTION
+   ========================================================================== */
+
 .app-anim-rise {
-  animation: appRise 340ms cubic-bezier(0.2, 0.85, 0.2, 1);
+  animation: appRise 220ms var(--ease);
 }
 
 @keyframes appPageIn {
   from {
     opacity: 0;
-    transform: scale(0.994);
   }
   to {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
 @keyframes appScaleFade {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.992);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes appSlideDown {
   from {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
@@ -1017,7 +1863,7 @@ body {
 @keyframes appRise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -1039,63 +1885,29 @@ body {
   }
 }
 
-/* Liquid Glass Effect Base */
-.liquid-glass {
-  background: rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(16px) saturate(180%) brightness(120%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(120%);
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-radius: 1rem;
-  box-shadow: 
-    0 8px 32px rgba(0, 0, 0, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.1);
-  position: relative;
-  overflow: hidden;
-}
-
-/* Enhanced liquid glass with shimmer effect */
-.liquid-glass::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.1),
-    transparent
-  );
-  animation: shimmer 3s ease-in-out infinite;
-  pointer-events: none;
-}
-
-@keyframes shimmer {
-  0% {
-    left: -100%;
+@keyframes meetingDotPulse {
+  0%,
+  100% {
+    opacity: 1;
   }
   50% {
-    left: 100%;
-  }
-  100% {
-    left: 100%;
+    opacity: 0.35;
   }
 }
 
-/* Fallback for browsers without backdrop-filter support */
-@supports not (backdrop-filter: blur()) {
-  .liquid-glass {
-    background: rgba(255, 255, 255, 0.5);
-    border: 2px solid rgba(255, 255, 255, 0.6);
-  }
-}
+/* ==========================================================================
+   GLASS UTILITIES (assistant chat, resources, command bar)
+   ========================================================================== */
 
-/* Add a subtle outline to ensure visibility */
-.liquid-glass:before {
-  outline: 1px solid rgba(255, 255, 255, 0.1);
-  outline-offset: -1px;
+/* Light frosted panel (Resources, assistant chat) */
+.liquid-glass {
+  background: rgba(248, 250, 252, 0.97);
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
+  position: relative;
+  overflow: hidden;
+  color: var(--chrome-text);
 }
 
 .draggable-area {
@@ -1106,11 +1918,15 @@ body {
   cursor: move;
   position: relative;
   z-index: 1000;
-  border-radius: 1rem 1rem 0 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
 }
 
 /* Make sure buttons and interactive elements are not draggable */
-button, input, select, textarea, .interactive {
+button,
+input,
+select,
+textarea,
+.interactive {
   -webkit-app-region: no-drag;
 }
 
@@ -1126,81 +1942,44 @@ button, input, select, textarea, .interactive {
   cursor: pointer;
 }
 
-/* Add visual feedback for draggable area */
 .draggable-area:hover {
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background: rgba(255, 255, 255, 0.06);
 }
 
-/* Dark theme liquid glass variant */
+/* Dark glass variant */
 .liquid-glass-dark {
-  background: rgba(0, 0, 0, 0.2);
-  backdrop-filter: blur(16px) saturate(180%) brightness(80%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(80%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 
-    0 8px 32px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.2);
+  background: var(--glass-1);
+  border: 1px solid var(--glass-border);
+  color: var(--glass-text);
 }
 
 /* Ensure content is not blurred */
 .glass-content {
   position: relative;
   z-index: 1;
+  /* reset: cancels Tailwind backdrop-blur-* utilities on inner chat layers */
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-/* Chat container specific styling */
 .liquid-glass.chat-container {
   min-height: auto;
   height: auto;
-  background: rgba(255, 255, 255, 0.15);
-  backdrop-filter: blur(20px) saturate(200%) brightness(110%);
-  -webkit-backdrop-filter: blur(20px) saturate(200%) brightness(110%);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  box-shadow: 
-    0 12px 40px rgba(0, 0, 0, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.05);
+  background: rgba(248, 250, 252, 0.97);
+  border: 1px solid var(--chrome-border-strong);
 }
 
-/* Thin bar variant of liquid glass - for command bar */
+/* Thin command bar: dark glass pill so white labels stay legible */
 .liquid-glass-bar {
-  background: rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(16px) saturate(180%) brightness(120%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(120%);
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-radius: 1rem;
-  box-shadow: 
-    0 8px 32px rgba(0, 0, 0, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.1);
+  background: rgba(15, 20, 30, 0.92);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow);
   position: relative;
   overflow: hidden;
   height: 32px !important;
   min-height: 32px !important;
   max-height: 32px !important;
-}
-
-/* Shimmer effect for bar variant */
-.liquid-glass-bar::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.1),
-    transparent
-  );
-  animation: shimmer 3s ease-in-out infinite;
-  pointer-events: none;
 }
 
 /* Drag handle for the auth panel */
@@ -1212,13 +1991,129 @@ button, input, select, textarea, .interactive {
   cursor: move;
 }
 
+/* Edge strips that move the window, like the top bar. The content area is inset by the
+   same amount so its scrollbar stays clickable next to the right strip. */
+.window-edge-drag {
+  position: fixed;
+  -webkit-app-region: drag;
+  z-index: 2147483646;
+  background: transparent;
+}
+
+.window-edge-drag-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+}
+
+.window-edge-drag-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 6px;
+}
+
+.window-edge-drag-bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+}
+
+.app-auth-content {
+  margin: 0 6px 6px;
+}
+
+/* Navbar button that collapses the window to a dot */
+.app-minimize-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--chrome-text-2);
+  cursor: pointer;
+  transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+
+.app-minimize-btn:hover {
+  background: var(--accent-soft);
+  color: var(--chrome-text);
+}
+
+/* Collapsed state: the window is a small dot; the page stays mounted but hidden. */
+.app-window-shell.is-collapsed {
+  min-height: 100%;
+  height: 100%;
+  border: none;
+  outline: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.app-window-shell.is-collapsed::before,
+.app-window-shell.is-collapsed::after,
+.app-window-shell.is-collapsed > :not(.collapsed-dot) {
+  display: none;
+}
+
+/* The ring drags the dot around; the centre is the restore button. */
+.collapsed-dot {
+  position: fixed;
+  inset: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(14, 19, 29, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  -webkit-app-region: drag;
+}
+
+.collapsed-dot-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.collapsed-dot-button:hover .collapsed-dot-core {
+  transform: scale(1.2);
+}
+
+.collapsed-dot-button:focus-visible {
+  outline: 2px solid rgba(96, 165, 250, 0.8);
+}
+
+.collapsed-dot-core {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.7);
+  transition: transform 150ms var(--ease);
+}
+
 /* Bottom-right grip for frameless window resizing */
 .window-resize-grip {
   position: fixed;
-  right: 8px;
-  bottom: 8px;
-  width: 20px;
-  height: 20px;
+  right: 6px;
+  bottom: 6px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: none;
   border-radius: 6px;
@@ -1233,16 +2128,26 @@ button, input, select, textarea, .interactive {
   position: absolute;
   inset: 3px;
   background:
-    linear-gradient(135deg, transparent 55%, rgba(255, 255, 255, 0.9) 56%, rgba(255, 255, 255, 0.9) 66%, transparent 67%),
-    linear-gradient(135deg, transparent 35%, rgba(255, 255, 255, 0.7) 36%, rgba(255, 255, 255, 0.7) 46%, transparent 47%),
-    linear-gradient(135deg, transparent 15%, rgba(255, 255, 255, 0.5) 16%, rgba(255, 255, 255, 0.5) 26%, transparent 27%);
-  opacity: 0.6;
+    linear-gradient(135deg, transparent 55%, rgba(100, 116, 139, 0.9) 56%, rgba(100, 116, 139, 0.9) 64%, transparent 65%),
+    linear-gradient(135deg, transparent 33%, rgba(100, 116, 139, 0.7) 34%, rgba(100, 116, 139, 0.7) 42%, transparent 43%);
+  opacity: 0.5;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.app-window-shell-meeting .window-resize-grip::before {
+  background:
+    linear-gradient(135deg, transparent 55%, rgba(255, 255, 255, 0.85) 56%, rgba(255, 255, 255, 0.85) 64%, transparent 65%),
+    linear-gradient(135deg, transparent 33%, rgba(255, 255, 255, 0.6) 34%, rgba(255, 255, 255, 0.6) 42%, transparent 43%);
 }
 
 .window-resize-grip:hover::before,
 .window-resize-grip-active::before {
   opacity: 1;
 }
+
+/* ==========================================================================
+   RESPONSIVE + REDUCED MOTION
+   ========================================================================== */
 
 @media (max-width: 900px) {
   .app-global-nav-row {
@@ -1258,13 +2163,22 @@ button, input, select, textarea, .interactive {
     justify-self: start;
   }
 
-  .app-page-shell {
-    background:
-      radial-gradient(700px 380px at 10% 0%, rgba(37, 99, 235, 0.12), transparent 65%),
-      linear-gradient(180deg, #f4f8ff, #eaf1ff);
+  .app-window-shell {
+    border-radius: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 
-  .app-window-shell {
-    border-radius: 16px;
+  .app-window-shell.app-incognito-animating::after {
+    display: none;
   }
 }

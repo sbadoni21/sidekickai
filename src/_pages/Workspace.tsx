@@ -1089,7 +1089,7 @@ const Workspace: React.FC<WorkspaceProps> = ({ onBackToDashboard }) => {
               className="app-btn app-btn-primary rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-60"
             >
               <span className="inline-flex items-center gap-2">
-                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "motion-safe:animate-spin" : ""}`} />
                 {isSyncing ? "Syncing..." : "Sync Vector DB"}
               </span>
             </button>
